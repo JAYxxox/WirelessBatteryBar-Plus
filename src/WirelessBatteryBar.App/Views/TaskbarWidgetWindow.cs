@@ -13,7 +13,7 @@ internal sealed class TaskbarWidgetWindow : Window
     StackPanel row=Theme.Row();
     Window? popupMenu;
     string? lastRenderKey;
-    bool rendering;
+    bool rendering,hookAttached;
     public TaskbarWidgetWindow(App app)
     {
         this.app=app;
@@ -29,17 +29,27 @@ internal sealed class TaskbarWidgetWindow : Window
             if(!rendering && IsVisible && TaskbarInterop.Bounds(out var bar,out var tray,out var full) && !full)
                 TaskbarInterop.Dock(this,bar,tray,app.Options.Offset);
         };
-        SourceInitialized+=(_,_)=>
+        SourceInitialized+=(_,_)=>EnsureMessageHook();
+    }
+
+    internal IntPtr EnsureMessageHook()
+    {
+        var hwnd=new WindowInteropHelper(this).EnsureHandle();
+        if(hwnd!=IntPtr.Zero && !hookAttached)
         {
             TaskbarInterop.ToolWindow(this,true);
-            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
-        };
+            HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
+            hookAttached=true;
+        }
+        return hwnd;
     }
 
     IntPtr WndProc(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled)
     {
         if((uint)msg==TaskbarInterop.TaskbarCreatedMessage && TaskbarInterop.TaskbarCreatedMessage!=0)
             app.OnTaskbarCreated();
+        else if(TaskbarInterop.IsDeviceChange(msg,wParam))
+            app.OnDeviceChange();
         return IntPtr.Zero;
     }
 
@@ -75,7 +85,7 @@ internal sealed class TaskbarWidgetWindow : Window
             btn.Click+=(_,_)=>{CloseContextMenu();action();};
             panel.Children.Add(btn);
         }
-        Item("刷新电量",()=>_=app.Refresh());
+        Item("刷新电量",()=>_=app.Refresh(true));
         Item("切换显示样式",app.Cycle);
         Item("诊断",app.Diagnostics);
         Item("设备显示管理 / 设置",app.Manage);

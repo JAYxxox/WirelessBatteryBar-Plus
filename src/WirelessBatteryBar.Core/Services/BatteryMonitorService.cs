@@ -10,11 +10,13 @@ public sealed class BatteryMonitorService
     readonly Func<Endpoint[]> enumerate;
     readonly ReceiverCache cache = new(Path.Combine(SettingsStore.DirectoryPath, "cache.json"),
         Path.Combine(AppContext.BaseDirectory, "cache.json"));
+    DeviceBatteryInfo[] lastRaw = [];
     Task<Snapshot>? round;
     public BatteryMonitorService() : this(Native.Enumerate,TimeSpan.FromSeconds(8)) { }
     internal BatteryMonitorService(Func<Endpoint[]> enumerate,TimeSpan roundLimit)
     { this.enumerate=enumerate; this.roundLimit=roundLimit; }
     public Snapshot Current { get; private set; }=new([],[]);
+    public ScanPreview CreatePreview() => new(lastRaw);
     public Task<Snapshot> ScanAsync(IProgress<DeviceBatteryInfo>? progress = null)
     {
         lock(sync)
@@ -23,6 +25,10 @@ public sealed class BatteryMonitorService
             return round;
         }
     }
+    internal static bool IsHidppReading(DeviceBatteryInfo d) =>
+        d.Protocol.StartsWith("HID++",StringComparison.Ordinal) && d.BatteryPercent.HasValue;
+    internal static bool IsDirectUsbSlot(DeviceBatteryInfo d) =>
+        d.Id.EndsWith("/255",StringComparison.Ordinal);
     public static DeviceBatteryInfo[] Merge(IEnumerable<DeviceBatteryInfo> devices)
     {
         var unique=devices.GroupBy(d=>d.Id,StringComparer.OrdinalIgnoreCase)
@@ -33,7 +39,29 @@ public sealed class BatteryMonitorService
             var pnp=group.Where(d=>d.Protocol=="Windows PnP" && d.Id.StartsWith("bt:") && Guid.TryParse(d.Id[3..],out _)).ToArray();
             if(pnp.Length==1 && group.Count(d=>d.Protocol.StartsWith("BLE"))==1) unique.Remove(pnp[0]);
         }
-        return unique.OrderBy(d=>d.BatteryPercent==null).ThenBy(d=>d.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+        // Only merge an unambiguous 1:1 pair of direct-USB (*/255) and receiver slot for the same (Name, Category).
+        // Ambiguous groups (2+ receivers or 2+ USB devices) stay distinct so no device is dropped.
+        foreach(var group in unique.Where(IsHidppReading)
+            .GroupBy(d=>(d.Name.Trim().ToUpperInvariant(),d.Category)).ToArray())
+        {
+            var usb=group.Where(d=>d.Connection=="USB" && IsDirectUsbSlot(d)).ToArray();
+            var receiver=group.Where(d=>!IsDirectUsbSlot(d)).ToArray();
+            if(usb.Length!=1 || receiver.Length!=1) continue;
+            var wired=usb[0];
+            var slot=receiver[0];
+            var best=wired.State==DeviceBatteryInfo.Sleeping ? slot : wired;
+            unique.Remove(wired);
+            unique.Remove(slot);
+            unique.Add(best with { Id = slot.Id });
+        }
+        return unique.OrderBy(d=>d.BatteryPercent==null).ThenBy(d=>d.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(d=>d.Id,StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+    internal static (DeviceBatteryInfo[] Display, DeviceBatteryInfo[] Raw) FinalizeRound(Endpoint[]? present,IEnumerable<DeviceBatteryInfo> devices,ReceiverCache cache)
+    {
+        // Update 2.4G receiver cache from raw wireless readings BEFORE collapsing wired USB + 2.4G display pairs.
+        var raw=devices.ToArray();
+        var cached=present!=null ? cache.Apply(present,raw) : raw;
+        return (Merge(cached), cached);
     }
     async Task<Snapshot> Scan(IProgress<DeviceBatteryInfo>? progress)
     {
@@ -95,7 +123,7 @@ public sealed class BatteryMonitorService
                         if(e.Hardware=="0B05:1939") {status="已排除 AURA";continue;}
                         var rule=rules.FirstOrDefault(r=>r!=null && r.Matches(e));
                         if(rule!=null){provider="自定义 HID";d=rule.Read(e);}
-                        if(d==null && e.Vid==0x046d && e.Page==0xff00 && (e.Usage,e.Input,e.Output) is (2,20,20) or (1,7,7))
+                        if(d==null && LogitechHidppProvider.Matches(e))
                         {
                             provider="HID++";supported=true;
                             if(e.Output==7 && hasLongReading){status="已从长端点读取";continue;}
@@ -141,8 +169,8 @@ public sealed class BatteryMonitorService
         try { await Task.WhenAll(ScanHid(),other).WaitAsync(token).ConfigureAwait(false); }
         catch(OperationCanceledException) when(token.IsCancellationRequested)
         { diagnostics.Add(new("扫描","","",0,0,0,"轮询","本轮超时，已返回完成的读数",null)); }
-        var readings=Merge(devices);
-        if(present!=null) readings=Merge(cache.Apply(present,readings));
+        var (readings,raw)=FinalizeRound(present,devices,cache);
+        lastRaw=raw;
         if(cache.Warning is string warning) diagnostics.Add(new("cache.json","","",0,0,0,"电量缓存",warning,null));
         return Current=new(readings,diagnostics.OrderBy(d=>d.Hardware).ThenBy(d=>d.Usage).ToArray());
     }
@@ -158,5 +186,43 @@ public sealed class BatteryMonitorService
                 .FirstOrDefault(c=>c!=DeviceCategory.Generic);
         }
         return endpoint.Device("2.4G 接收器",null,category,"已连接（2.4G 协议待适配）") with {Name=string.IsNullOrWhiteSpace(endpoint.Product)?endpoint.Hardware:endpoint.Product};
+    }
+}
+
+public sealed class ScanPreview
+{
+    readonly DeviceBatteryInfo[] baseline;
+    readonly Dictionary<string,DeviceBatteryInfo> arrived=new(StringComparer.OrdinalIgnoreCase);
+
+    public ScanPreview(IReadOnlyList<DeviceBatteryInfo>? baseline = null) =>
+        this.baseline=baseline is null ? [] : [..baseline];
+
+    public DeviceBatteryInfo[] Add(DeviceBatteryInfo reading)
+    {
+        arrived[reading.Id]=reading;
+        var combined=new List<DeviceBatteryInfo>(baseline.Length+arrived.Count);
+        foreach(var prior in baseline)
+        {
+            if(arrived.ContainsKey(prior.Id)) continue;
+            if(prior.Protocol=="HID++ 接收器" &&
+               arrived.Keys.Any(id=>id.StartsWith(prior.Id+"/",StringComparison.OrdinalIgnoreCase)))
+                continue;
+            // Distinguish prior-round direct USB readings from live current-round readings:
+            // only in an unambiguous 1:1 baseline does a newly arrived live receiver supersede a stale prior USB entry.
+            if(BatteryMonitorService.IsHidppReading(prior) && prior.Connection=="USB" &&
+               BatteryMonitorService.IsDirectUsbSlot(prior))
+            {
+                bool SameGroup(DeviceBatteryInfo d)=>BatteryMonitorService.IsHidppReading(d) &&
+                    d.Category==prior.Category &&
+                    string.Equals(d.Name.Trim(),prior.Name.Trim(),StringComparison.OrdinalIgnoreCase);
+                if(baseline.Count(d=>SameGroup(d) && BatteryMonitorService.IsDirectUsbSlot(d))==1 &&
+                   baseline.Count(d=>SameGroup(d) && !BatteryMonitorService.IsDirectUsbSlot(d))<=1 &&
+                   arrived.Values.Any(d=>SameGroup(d) && !BatteryMonitorService.IsDirectUsbSlot(d) && d.State!=DeviceBatteryInfo.Sleeping))
+                    continue;
+            }
+            combined.Add(prior);
+        }
+        combined.AddRange(arrived.Values);
+        return BatteryMonitorService.Merge(combined);
     }
 }

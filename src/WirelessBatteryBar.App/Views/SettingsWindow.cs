@@ -16,6 +16,8 @@ internal sealed class SettingsWindow : Window
     readonly ComboBox mode=new();
     readonly CheckBox widget,tray,unknown,alerts,startup;
     readonly Border hint=new();
+    readonly TextBlock pollHint=Theme.Label("",11,Theme.Muted);
+    string? lastManagerKey;
     bool editingName;
 
     public SettingsWindow(App app)
@@ -59,8 +61,15 @@ internal sealed class SettingsWindow : Window
             timer.Stop();
             timer.Start();
         };
-        int[] intervals=[15,30,60,120], thresholds=[15,20,25];
-        Select("轮询间隔（秒）",intervals,Array.IndexOf(intervals,s.Interval),i=>s.Interval=intervals[i]);
+        int[] intervals=AppSettings.PollIntervals, thresholds=[15,20,25];
+        string[] intervalLabels=intervals.Select(v=>v==1?"1 秒（实时）":$"{v} 秒").ToArray();
+        int clamped=AppSettings.ClampInterval(s.Interval);
+        int intervalIndex=Array.IndexOf(intervals,clamped);
+        if(intervalIndex<0) intervalIndex=intervals.Select((v,i)=>(diff:Math.Abs(v-clamped),i)).OrderBy(x=>x.diff).First().i;
+        Select("轮询间隔",intervalLabels,intervalIndex,i=>s.Interval=intervals[i]);
+        pollHint.TextWrapping=TextWrapping.Wrap;
+        pollHint.Margin=new Thickness(4,0,4,6);
+        rows.Children.Add(pollHint);
         Select("低电量阈值（%）",thresholds,Array.IndexOf(thresholds,s.Threshold),i=>s.Threshold=thresholds[i]);
         alerts=Check("低电量提醒",v=>s.Alerts=v);
         unknown=Check("显示协议待适配的接收器",v=>s.Unknown=v);
@@ -111,9 +120,16 @@ internal sealed class SettingsWindow : Window
         unknown.IsChecked=s.Unknown;
         alerts.IsChecked=s.Alerts;
         startup.IsChecked=SettingsStore.Startup;
+        pollHint.Text=AppSettings.ClampInterval(s.Interval)<=5
+            ?"已支持设备插拔实时触发；1~5 秒高频轮询会更频繁唤醒无线外设，可能略微增加耗电。"
+            :"设备插拔或切线充电会自动实时刷新，无需等待轮询间隔。";
         var visible=s.Visible(all);
         hint.Child=Theme.Hint(s,visible.Length);
         if(editingName)return;
+        string managerKey=$"{s.Unknown}:{visible.Length}:{all.Length}|"+
+            string.Join("|",all.Select(d=>$"{d.Id}:{d.Name}:{d.BatteryPercent}:{d.State}:{d.Connection}:{visible.Contains(d)}:{s.Aliases.ContainsKey(d.Id)}"));
+        if(managerKey==lastManagerKey)return;
+        lastManagerKey=managerKey;
         manager.Children.Clear();
         var header=new DockPanel();
         Theme.DockChild(header,Theme.Chip($"显示 {visible.Length} / {all.Length}",Theme.Battery(100),"#214039"),Dock.Right);

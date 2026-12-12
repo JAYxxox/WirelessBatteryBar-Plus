@@ -22,6 +22,10 @@ public static class LogitechHidppProvider
         if (feature is not (0x1004 or 0x1000) || r[4]>100) return null;
         return (r[4],r[6] switch {1 or 2 or 4=>"充电中",3=>"已充满",0=>"放电中",_=>"状态未知"},null);
     }
+    internal static bool Matches(Endpoint e) => e.Vid == 0x046d &&
+        ((e.Page == 0xff00 && (e.Usage, e.Input, e.Output) is (2, 20, 20) or (1, 7, 7)) ||
+         (e.Page == 0xff43 && (e.Usage, e.Input, e.Output) is (0x0202 or 0x0302, 20, 20)));
+
     internal static List<DeviceBatteryInfo> Read(Endpoint e, IProgress<DeviceBatteryInfo>? progress, CancellationToken token)
     {
         HidSession? session = null;
@@ -41,7 +45,8 @@ public static class LogitechHidppProvider
         IProgress<DeviceBatteryInfo>? progress = null, CancellationToken token = default)
     {
         var devices = new List<DeviceBatteryInfo>();
-        foreach(byte index in new byte[]{1,2,3,4,5,6,255})
+        byte[] slots = e.Page == 0xff43 ? [255] : [1, 2, 3, 4, 5, 6, 255];
+        foreach(byte index in slots)
         {
             bool retried=false, unavailable=false;
             byte[]? Send(byte feature,byte function,params byte[] args)
@@ -71,11 +76,12 @@ public static class LogitechHidppProvider
                 if (unavailable) continue;
                 if (ping == null || ping[4]<2 || ping[6]!=0xaa)
                 {
+                    string connection = index == 255 ? "USB" : "2.4G";
                     var old = Send(0x81,0x0d);
                     if (old != null && old[4]<=100)
-                        devices.Add(e.Device("HID++ 1.0 / 0D",old[4],DeviceCategory.Generic,old[5] is 0x30 or 0x50?"充电中":"放电中") with {Id=e.Group+"/"+index});
+                        devices.Add(e.Device("HID++ 1.0 / 0D",old[4],DeviceCategory.Generic,old[5] is 0x30 or 0x50?"充电中":"放电中") with {Id=e.Group+"/"+index,Connection=connection});
                     else if (Send(0x81,0x07) is {} flags && (flags[4]&7) is 1 or 3 or 5 or 7)
-                        devices.Add(e.Device("HID++ 1.0 / 07",(flags[4]&7) switch {1=>5,3=>20,5=>55,_=>90},DeviceCategory.Generic) with {Id=e.Group+"/"+index,IsApproximate=true});
+                        devices.Add(e.Device("HID++ 1.0 / 07",(flags[4]&7) switch {1=>5,3=>20,5=>55,_=>90},DeviceCategory.Generic) with {Id=e.Group+"/"+index,Connection=connection,IsApproximate=true});
                     continue;
                 }
                 byte nameFeature=Resolve(5);

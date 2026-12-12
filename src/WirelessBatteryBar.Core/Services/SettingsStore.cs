@@ -19,6 +19,8 @@ public sealed class AppSettings
     public void CycleMode() => Mode = (DisplayMode)(((int)Mode + 1) % Enum.GetValues<DisplayMode>().Length);
 
     public const int RingLimit = 4;
+    public static readonly int[] PollIntervals = [1, 5, 15, 30, 60, 120];
+    public static int ClampInterval(int seconds) => Math.Clamp(seconds, 1, 120);
     public int Overflow(int count) => Math.Max(0, count - (Mode == DisplayMode.NestedRings ? RingLimit : Maximum));
     public bool EmphasizeHint(int count) => Mode == DisplayMode.NestedRings && count is < 3 or > RingLimit;
     public bool Widget { get; set; } = true;

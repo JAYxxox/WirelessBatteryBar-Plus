@@ -21,6 +21,13 @@ internal static class TaskbarInterop
     [DllImport("user32")] static extern int SetWindowLongW(IntPtr h,int index,int value);
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,int flags);
     internal static readonly uint TaskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
+    internal const int DeviceChangeMessage = 0x0219;
+    internal static bool IsDeviceChange(int msg,IntPtr wParam)
+    {
+        if(msg!=DeviceChangeMessage) return false;
+        long code=wParam.ToInt64();
+        return code is 0x0007 or 0x8000 or 0x8004;
+    }
     internal static void BringToFront(Window w)
     {
         var h=new WindowInteropHelper(w).EnsureHandle();

@@ -47,7 +47,7 @@ internal sealed class DeviceFlyoutWindow : Window
         string stats=scanning?"正在扫描…":online==devices.Length?$"{online} 台在线":$"{online}/{devices.Length} 台在线";
         var header=new DockPanel();
         var actions=Theme.Row();
-        actions.Children.Add(Theme.Button("刷新",()=>_=app.Refresh()));
+        actions.Children.Add(Theme.Button("刷新",()=>_=app.Refresh(true)));
         actions.Children.Add(Theme.Button("诊断",app.Diagnostics));
         actions.Children.Add(Theme.Button("设置",app.Settings));
         Theme.DockChild(header,actions,Dock.Right);
@@ -154,7 +154,7 @@ internal sealed class DeviceFlyoutWindow : Window
         var level=Theme.Heading(Theme.Percent(d),19,Theme.Battery(d.BatteryPercent));
         var middle=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
         var name=EditableName(d);
-        string connection=d.Protocol.StartsWith("HID++")?"2.4G · HID++":d.Connection;
+        string connection=d.Protocol.StartsWith("HID++")?$"{d.Connection} · HID++":d.Connection;
         string state=d.State.Contains("待适配")?"协议待适配":d.State is "充电中" or DeviceBatteryInfo.Sleeping?d.State:
             d.BatteryPercent<=app.Options.Threshold?"低电量":d.State;
         Theme.DockChild(row,level,Dock.Right);

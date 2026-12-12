@@ -17,10 +17,11 @@ internal sealed class App : Application
     TrayIconRenderer tray=null!;
     DiagnosticsWindow? diagnostics;
     SettingsWindow? settings;
-    readonly DispatcherTimer hover=new(),leave=new(),anchor=new(),poll=new();
+    readonly DispatcherTimer hover=new(),leave=new(),anchor=new(),poll=new(),deviceChange=new();
     readonly HashSet<string> alerted=new();
     DateTimeOffset lastScan;
-    bool pinned,busy,exiting;
+    int scanVersion;
+    bool pinned,busy,exiting,manualScan,rescanPending;
     internal App(AppSettings? options=null)
     {
         Options=options??SettingsStore.Load();
@@ -49,10 +50,16 @@ internal sealed class App : Application
             widget?.Align(Options);
         }
     }
+    internal void OnDeviceChange()
+    {
+        if(exiting) return;
+        deviceChange.Stop();
+        deviceChange.Start();
+    }
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);ShutdownMode=ShutdownMode.OnExplicitShutdown;
-        widget=new(this);flyout=new(this);tray=new(this);
+        widget=new(this);widget.EnsureMessageHook();flyout=new(this);tray=new(this);
         flyout.Closing+=(_,args)=>{if(!exiting){args.Cancel=true;Dismiss();}};
         hover.Interval=TimeSpan.FromMilliseconds(220);leave.Interval=TimeSpan.FromMilliseconds(320);
         hover.Tick+=(_,_)=>{hover.Stop();if(widget.IsMouseOver && !pinned)Open(false);};
@@ -71,44 +78,56 @@ internal sealed class App : Application
             }
         };
         poll.Tick+=(_,_)=>_=Refresh();
+        deviceChange.Interval=TimeSpan.FromMilliseconds(450);
+        deviceChange.Tick+=(_,_)=>
+        {
+            deviceChange.Stop();
+            if(exiting) return;
+            if(busy) rescanPending=true;
+            else _=Refresh();
+        };
         Options.Maximum=Math.Clamp(Options.Maximum,1,8);
+        Options.Interval=AppSettings.ClampInterval(Options.Interval);
         if(!Options.Tray && !Options.Widget) Options.Tray=true;
-        poll.Interval=TimeSpan.FromSeconds(Math.Clamp(Options.Interval,15,120));
+        poll.Interval=TimeSpan.FromSeconds(Options.Interval);
         Render();widget.Align(Options);anchor.Start();poll.Start();_=Refresh();
     }
     internal void Apply()
     {
+        Options.Interval=AppSettings.ClampInterval(Options.Interval);
         SettingsStore.Save(Options);
-        poll.Interval=TimeSpan.FromSeconds(Math.Clamp(Options.Interval,15,120));
+        poll.Interval=TimeSpan.FromSeconds(Options.Interval);
         Render();widget.Align(Options);
     }
     internal void Render()=>Render(Monitor.Current.Devices);
-    void Render(DeviceBatteryInfo[] readings)
+    void Render(DeviceBatteryInfo[] readings,bool forceFlyout=false,bool forceSettings=false)
     {
         if(widget is null || flyout is null || tray is null) return;
         var all=readings
             .Select(d=>Options.Aliases.TryGetValue(d.Id,out var alias)?d with {Name=alias}:d).ToArray();
         var devices=Options.Visible(all);
-        settings?.Render(all);
-        widget.Render(devices,Options);flyout.Render(devices,busy,all.Length-devices.Length);tray.Render(devices,Options.Tray);
-        diagnostics?.Render(Monitor.Current);
+        if(settings is {} s && (forceSettings || s.IsVisible)) s.Render(all);
+        widget.Render(devices,Options);
+        if(forceFlyout || flyout.IsVisible) flyout.Render(devices,busy && (manualScan || devices.Length==0),all.Length-devices.Length);
+        tray.Render(devices,Options.Tray);
+        if(diagnostics is {IsVisible:true} diag) diag.Render(Monitor.Current);
     }
-    internal async Task Refresh()
+    internal async Task Refresh(bool manual=false)
     {
-        if(busy || exiting)return;
+        if(exiting)return;
+        if(busy){if(manual)rescanPending=true;return;}
         busy=true;
+        manualScan=manual;
+        int currentScan=++scanVersion;
+        if(manual && flyout is {IsVisible:true}) Render();
         try
         {
-            var preview=Monitor.Current.Devices.ToList();
+            var preview=Monitor.CreatePreview();
             var progress=new Progress<DeviceBatteryInfo>(reading=>
             {
-                if(exiting || !busy || !flyout.IsVisible)return;
-                // Keep each device on its ring while a partial HID++ reading arrives.
-                int slot=preview.FindIndex(d=>d.Id==reading.Id || (d.Protocol=="HID++ 接收器" &&
-                    reading.Id.StartsWith(d.Id+"/",StringComparison.Ordinal)));
-                if(slot>=0)preview[slot]=reading;
-                else preview.Add(reading);
-                Render(preview.ToArray());
+                if(exiting || !busy || currentScan!=scanVersion || !flyout.IsVisible)return;
+                // Accumulate raw readings by original ID and project via Merge without feeding merged results back in.
+                Render(preview.Add(reading));
             });
             var snapshot=await Monitor.ScanAsync(progress);
             lastScan=DateTimeOffset.UtcNow;
@@ -121,17 +140,27 @@ internal sealed class App : Application
             }
         }
         catch(Exception ex) { ReportError(ex); }
-        finally {busy=false;if(!exiting)Render();}
+        finally
+        {
+            bool rerun=rescanPending && !exiting;
+            rescanPending=false;
+            busy=false;
+            manualScan=false;
+            if(!exiting)Render();
+            if(rerun)_=Refresh();
+        }
     }
     internal void Pin(){pinned=true;flyout.Activate();}
     void Open(bool pin)
     {
         hover.Stop();leave.Stop();
+        Render(Monitor.Current.Devices,forceFlyout:true);
         flyout.ShowActivated=pin;
         if(!flyout.IsVisible)flyout.Show();
         flyout.UpdateLayout();TaskbarInterop.PlaceFlyout(flyout,widget);
         if(pin)Pin();
-        if(DateTimeOffset.UtcNow-lastScan>TimeSpan.FromSeconds(5) ||
+        var freshness=TimeSpan.FromSeconds(Math.Min(5,AppSettings.ClampInterval(Options.Interval)));
+        if(DateTimeOffset.UtcNow-lastScan>freshness ||
             Monitor.Current.Devices.Any(d=>d.BatteryPercent==null || d.State==DeviceBatteryInfo.Sleeping))
             _=Refresh();
     }
@@ -141,6 +170,7 @@ internal sealed class App : Application
     internal void Diagnostics()
     {
         Dismiss();if(diagnostics==null){diagnostics=new(this);diagnostics.Closed+=(_,_)=>diagnostics=null;}
+        diagnostics.Render(Monitor.Current);
         diagnostics.Show();diagnostics.Activate();
     }
     internal void ShowDetails()=>Open(true);
@@ -149,11 +179,11 @@ internal sealed class App : Application
     void ShowSettings(bool manage)
     {
         Dismiss();if(settings==null){settings=new(this);settings.Closed+=(_,_)=>settings=null;}
-        settings.ShowPage(manage);Render();
+        settings.ShowPage(manage);Render(Monitor.Current.Devices,forceSettings:true);
         settings.Show();settings.Activate();
     }
     protected override void OnExit(ExitEventArgs e)
     {
-        exiting=true;poll.Stop();anchor.Stop();hover.Stop();leave.Stop();widget?.CloseContextMenu();tray?.Dispose();base.OnExit(e);
+        exiting=true;poll.Stop();deviceChange.Stop();anchor.Stop();hover.Stop();leave.Stop();widget?.CloseContextMenu();widget?.Close();tray?.Dispose();base.OnExit(e);
     }
 }
