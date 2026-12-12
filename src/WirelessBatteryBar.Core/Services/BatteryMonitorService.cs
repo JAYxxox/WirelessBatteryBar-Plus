@@ -142,6 +142,11 @@ public sealed class BatteryMonitorService
                             provider=CompxAulaHidProvider.Protocol;
                             d=CompxAulaHidProvider.Read(e,group);
                         }
+                        else if(d==null && GameSirSapjoyHidProvider.Matches(e))
+                        {
+                            provider=GameSirSapjoyHidProvider.Protocol;supported=true;
+                            d=GameSirSapjoyHidProvider.Read(e);
+                        }
                         else if(d==null && VendorHidProviders.Match(e) is string vendor)
                         {provider=vendor;d=VendorHidProviders.Read(e,vendor);}
                         else if(d==null && e.Page==1 && e.Usage==5 && ((e.Vid==0x054c && e.Pid is 0x0ce6 or 0x0df2 or 0x05c4 or 0x09cc) || (e.Vid,e.Pid)==(0x057e,0x2009)))
@@ -151,7 +156,7 @@ public sealed class BatteryMonitorService
                             d=GamepadBatteryProvider.Parse(e,io.Exchange(null,r=>GamepadBatteryProvider.Parse(e,r)!=null));
                         }
                         else if(d==null) d=StandardHidBatteryProvider.Read(e);
-                        if(d!=null){found.Add(d);provider=d.Protocol;status=d.BatteryPercent+"%";}
+                        if(d!=null){found.Add(d);provider=d.Protocol;status=d.BatteryPercent is int pct?pct+"%":d.State;}
                     }
                     catch(Exception ex){status=ex is OperationCanceledException?"查询超时":ex.Message;}
                     finally {diagnostics.Add(new(e.Product,e.Hardware,$"{e.Page:X4}:{e.Usage:X4}",e.Input,e.Output,e.Feature,provider,status,e));}
@@ -161,6 +166,8 @@ public sealed class BatteryMonitorService
                     found.Add(lightspeed.Device("HID++ 接收器",null,DeviceCategory.Generic,"子设备未返回电量") with {Name="Logitech LIGHTSPEED 接收器"});
                 if(found.Count==0 && group.FirstOrDefault(CompxAulaHidProvider.Matches) is {} compx)
                     found.Add(CompxAulaHidProvider.Describe(compx,group,null,"子设备未返回电量"));
+                if(found.Count==0 && group.FirstOrDefault(GameSirSapjoyHidProvider.Matches) is {} gamesir)
+                    found.Add(GameSirSapjoyHidProvider.Describe(gamesir,null,"子设备未返回电量"));
                 if(found.Count==0 && !supported && Generic(group.ToArray()) is {} generic) found.Add(generic);
                 foreach(var d in found) devices.Add(d);
                 return Task.CompletedTask;

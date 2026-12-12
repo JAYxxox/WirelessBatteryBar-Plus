@@ -44,8 +44,10 @@ internal sealed class ReceiverCache(string path, string? fallback = null)
             foreach (var old in last.Where(Belongs))
             {
                 if (fresh.Any(d => d.Id == old.Id || d.Id == group || old.Id == group)) continue;
+                var live = result.FirstOrDefault(d => Belongs(d) && (d.Id == group || d.Id == old.Id));
+                string state = live is { State: "充电中" } ? "充电中" : DeviceBatteryInfo.Sleeping;
                 result.RemoveAll(d => Belongs(d) && (d.Id == group || d.Id == old.Id));
-                result.Add(old with { State = DeviceBatteryInfo.Sleeping });
+                result.Add(old with { State = state });
                 next.Add(old);
             }
         }
