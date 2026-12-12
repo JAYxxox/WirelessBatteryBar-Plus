@@ -13,10 +13,19 @@ internal static class TaskbarInterop
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string? title);
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr h,out Rect rect);
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32")] static extern IntPtr GetWindow(IntPtr h,uint cmd);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder name,int size);
     [DllImport("user32")] static extern int GetWindowLongW(IntPtr h,int index);
     [DllImport("user32")] static extern int SetWindowLongW(IntPtr h,int index,int value);
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,int flags);
+    internal static readonly uint TaskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
+    internal static void BringToFront(Window w)
+    {
+        var h=new WindowInteropHelper(w).EnsureHandle();
+        if(h!=IntPtr.Zero) SetForegroundWindow(h);
+    }
     internal static void ToolWindow(Window w,bool passive)
     {
         var h=new WindowInteropHelper(w).EnsureHandle();
@@ -31,11 +40,31 @@ internal static class TaskbarInterop
         var fg=GetForegroundWindow();
         var cls=new StringBuilder(100); GetClassName(fg,cls,100);
         var monitor=Forms.Screen.FromHandle(h).Bounds;
-        fullscreen=fg!=0 && cls.ToString() is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "XamlExplorerHostIslandWindow") &&
+        fullscreen=fg!=0 && cls.ToString() is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "XamlExplorerHostIslandWindow" or "NotifyIconOverflowWindow") &&
             GetWindowRect(fg,out var r) && r.L<=monitor.Left && r.R>=monitor.Right && r.T<=monitor.Top && r.B>=monitor.Bottom;
         return true;
     }
-    internal static void Position(Window w,int x,int y)=>SetWindowPos(new WindowInteropHelper(w).Handle,-1,x,y,0,0,0x11);
+    static bool IsAboveTaskbar(IntPtr widgetHwnd)
+    {
+        var tray=FindWindow("Shell_TrayWnd",null);
+        if(tray==IntPtr.Zero || widgetHwnd==IntPtr.Zero) return true;
+        // Walk windows above Shell_TrayWnd (GW_HWNDPREV = 3) to see if widget is already above it.
+        for(var cur=GetWindow(tray,3);cur!=IntPtr.Zero;cur=GetWindow(cur,3))
+            if(cur==widgetHwnd) return true;
+        return false;
+    }
+    internal static void Position(Window w,int x,int y,bool forceTopmost=true)
+    {
+        var h=new WindowInteropHelper(w).Handle;
+        if(h==IntPtr.Zero) return;
+        bool needMove=!GetWindowRect(h,out var cur) || cur.L!=x || cur.T!=y;
+        bool needZ=forceTopmost && !IsAboveTaskbar(h);
+        if(!needMove && !needZ) return;
+        int flags=0x11; // SWP_NOSIZE | SWP_NOACTIVATE
+        if(!needMove) flags|=0x02; // SWP_NOMOVE
+        if(!needZ) flags|=0x04; // SWP_NOZORDER
+        SetWindowPos(h,-1,x,y,0,0,flags);
+    }
     internal static void Dock(Window w,Rect bar,Rect tray,int offset)
     {
         var dpi=VisualTreeHelper.GetDpi(w);

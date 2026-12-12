@@ -40,6 +40,15 @@ internal sealed class App : Application
         if(!exiting && Options.Tray) tray?.ShowError(ex.Message);
     }
     internal void PreviewOffset()=>widget.Align(Options);
+    internal void OnTaskbarCreated()
+    {
+        tray?.Recreate();
+        if(!exiting)
+        {
+            Render();
+            widget?.Align(Options);
+        }
+    }
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);ShutdownMode=ShutdownMode.OnExplicitShutdown;
@@ -52,7 +61,7 @@ internal sealed class App : Application
         widget.MouseLeftButtonDown+=(_,_)=>TogglePin();flyout.MouseEnter+=(_,_)=>leave.Stop();flyout.MouseLeave+=(_,_)=>leave.Start();
         flyout.Deactivated+=(_,_)=>{if(pinned && !widget.IsMouseOver)Dismiss();};
         flyout.SizeChanged+=(_,_)=>{if(flyout.IsVisible)TaskbarInterop.PlaceFlyout(flyout,widget);};
-        anchor.Interval=TimeSpan.FromMilliseconds(300);
+        anchor.Interval=TimeSpan.FromMilliseconds(120);
         anchor.Tick+=(_,_)=>{
             widget.Align(Options);
             if(flyout.IsVisible)
@@ -76,6 +85,7 @@ internal sealed class App : Application
     internal void Render()=>Render(Monitor.Current.Devices);
     void Render(DeviceBatteryInfo[] readings)
     {
+        if(widget is null || flyout is null || tray is null) return;
         var all=readings
             .Select(d=>Options.Aliases.TryGetValue(d.Id,out var alias)?d with {Name=alias}:d).ToArray();
         var devices=Options.Visible(all);
@@ -126,7 +136,7 @@ internal sealed class App : Application
             _=Refresh();
     }
     internal void TogglePin(){if(pinned)Dismiss();else Open(true);}
-    internal void Dismiss(){pinned=false;hover.Stop();leave.Stop();flyout.Hide();}
+    internal void Dismiss(){pinned=false;hover.Stop();leave.Stop();flyout.Hide();widget?.CloseContextMenu();}
     internal void Cycle(){Options.CycleMode();Apply();}
     internal void Diagnostics()
     {
@@ -144,6 +154,6 @@ internal sealed class App : Application
     }
     protected override void OnExit(ExitEventArgs e)
     {
-        exiting=true;poll.Stop();anchor.Stop();hover.Stop();leave.Stop();tray?.Dispose();base.OnExit(e);
+        exiting=true;poll.Stop();anchor.Stop();hover.Stop();leave.Stop();widget?.CloseContextMenu();tray?.Dispose();base.OnExit(e);
     }
 }
