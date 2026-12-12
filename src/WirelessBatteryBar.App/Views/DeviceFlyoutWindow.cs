@@ -16,6 +16,7 @@ internal sealed class DeviceFlyoutWindow : Window
     readonly HashSet<string> expanded=new();
     readonly ScrollViewer list=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
     readonly bool preview;
+    bool editing;
 
     public DeviceFlyoutWindow(App app,bool preview=false)
     {
@@ -34,11 +35,12 @@ internal sealed class DeviceFlyoutWindow : Window
         {
             if(e.Key==Key.Escape && Keyboard.FocusedElement is not TextBox){app.Dismiss();e.Handled=true;}
         };
+        IsVisibleChanged+=(_,_)=>{if(!IsVisible)editing=false;};
     }
 
     public void Render(DeviceBatteryInfo[] devices,bool scanning,int hidden)
     {
-        if(list.IsKeyboardFocusWithin && Keyboard.FocusedElement is TextBox)return;
+        if(editing || (list.IsKeyboardFocusWithin && Keyboard.FocusedElement is TextBox))return;
         Width=440;
         var body=new StackPanel();
         int online=devices.Count(d=>d.State!=DeviceBatteryInfo.Sleeping && d.State!="子设备未返回电量");
@@ -183,37 +185,70 @@ internal sealed class DeviceFlyoutWindow : Window
     StackPanel EditableName(DeviceBatteryInfo d)
     {
         var field=new StackPanel();
+        var viewRow=new DockPanel();
+        bool hasAlias=app.Options.Aliases.ContainsKey(d.Id);
+        var renameBtn=new Button
+        {
+            Content="✎",ToolTip="重命名设备",FontSize=12,
+            Foreground=Theme.Muted,Background=Brushes.Transparent,
+            BorderThickness=new Thickness(0),Padding=new Thickness(5,1,5,1),
+            Margin=new Thickness(4,0,0,0),MinHeight=20,VerticalAlignment=VerticalAlignment.Center
+        };
+        Theme.DockChild(viewRow,renameBtn,Dock.Right);
         var name=Theme.Heading(d.Name,14);
         name.TextWrapping=TextWrapping.Wrap;
-        name.ToolTip="双击重命名";
-        var edit=new TextBox{Text=d.Name,Visibility=Visibility.Collapsed};
-        void Finish(bool save)
+        name.ToolTip="双击或点右侧按钮重命名";
+        viewRow.Children.Add(name);
+
+        var editRow=new DockPanel{Visibility=Visibility.Collapsed};
+        var edit=new TextBox{Text=d.Name,FontSize=13,Padding=new Thickness(6,2,6,2),VerticalContentAlignment=VerticalAlignment.Center};
+        var editActions=Theme.Row();
+        var saveBtn=new Button{Content="保存",FontSize=11,Padding=new Thickness(7,2,7,2),Margin=new Thickness(4,0,0,0),MinHeight=24,Background=Theme.Brush("#246257")};
+        var cancelBtn=new Button{Content="取消",FontSize=11,Padding=new Thickness(7,2,7,2),Margin=new Thickness(4,0,0,0),MinHeight=24};
+        editActions.Children.Add(saveBtn);
+        if(hasAlias)
         {
-            if(edit.Visibility!=Visibility.Visible)return;
-            edit.Visibility=Visibility.Collapsed;
-            name.Visibility=Visibility.Visible;
+            var resetBtn=new Button{Content="默认",ToolTip="恢复设备原始名称",FontSize=11,Padding=new Thickness(6,2,6,2),Margin=new Thickness(4,0,0,0),MinHeight=24};
+            resetBtn.Click+=(_,_)=>Finish(true,clear:true);
+            editActions.Children.Add(resetBtn);
+        }
+        editActions.Children.Add(cancelBtn);
+        Theme.DockChild(editRow,editActions,Dock.Right);
+        editRow.Children.Add(edit);
+
+        void StartEdit()
+        {
+            if(preview)return;
+            editing=true;
+            app.Pin();
+            viewRow.Visibility=Visibility.Collapsed;
+            editRow.Visibility=Visibility.Visible;
+            edit.Text=d.Name;
+            edit.Focus();
+            edit.SelectAll();
+        }
+        void Finish(bool save,bool clear=false)
+        {
+            if(editRow.Visibility!=Visibility.Visible)return;
+            editing=false;
+            editRow.Visibility=Visibility.Collapsed;
+            viewRow.Visibility=Visibility.Visible;
             if(save)
             {
-                string alias=edit.Text.Trim();
+                string alias=clear?"":edit.Text.Trim();
                 if(alias=="")app.Options.Aliases.Remove(d.Id);
                 else app.Options.Aliases[d.Id]=alias;
                 Dispatcher.BeginInvoke(new Action(app.Apply));
             }
             else Dispatcher.BeginInvoke(new Action(app.Render));
         }
-        name.MouseLeftButtonDown+=(_,e)=>
-        {
-            if(e.ClickCount!=2)return;
-            app.Pin();
-            name.Visibility=Visibility.Collapsed;
-            edit.Visibility=Visibility.Visible;
-            edit.Focus();
-            edit.SelectAll();
-        };
+        renameBtn.Click+=(_,_)=>StartEdit();
+        name.MouseLeftButtonDown+=(_,e)=>{if(e.ClickCount==2)StartEdit();};
+        saveBtn.Click+=(_,_)=>Finish(true);
+        cancelBtn.Click+=(_,_)=>Finish(false);
         edit.PreviewKeyDown+=(_,e)=>{if(e.Key is Key.Enter or Key.Escape){e.Handled=true;Finish(e.Key==Key.Enter);}};
-        edit.LostKeyboardFocus+=(_,_)=>Finish(true);
-        field.Children.Add(name);
-        field.Children.Add(edit);
+        field.Children.Add(viewRow);
+        field.Children.Add(editRow);
         return field;
     }
 }

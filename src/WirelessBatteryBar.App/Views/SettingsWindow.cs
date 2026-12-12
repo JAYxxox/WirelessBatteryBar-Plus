@@ -16,6 +16,7 @@ internal sealed class SettingsWindow : Window
     readonly ComboBox mode=new();
     readonly CheckBox widget,tray,unknown,alerts,startup;
     readonly Border hint=new();
+    bool editingName;
 
     public SettingsWindow(App app)
     {
@@ -94,6 +95,7 @@ internal sealed class SettingsWindow : Window
 
     internal void ShowPage(bool devices)
     {
+        editingName=false;
         page.Child=devices?manager:rows;
         page.Margin=new Thickness(0,16,0,0);
         manage.Background=devices?Theme.Brush("#246257"):Theme.Surface;
@@ -111,6 +113,7 @@ internal sealed class SettingsWindow : Window
         startup.IsChecked=SettingsStore.Startup;
         var visible=s.Visible(all);
         hint.Child=Theme.Hint(s,visible.Length);
+        if(editingName)return;
         manager.Children.Clear();
         var header=new DockPanel();
         Theme.DockChild(header,Theme.Chip($"显示 {visible.Length} / {all.Length}",Theme.Battery(100),"#214039"),Dock.Right);
@@ -148,9 +151,63 @@ internal sealed class SettingsWindow : Window
             Theme.DockChild(line,level,Dock.Right);
             Theme.DockChild(line,new BatteryRingControl(d,34){Margin=new Thickness(0,0,12,0),VerticalAlignment=VerticalAlignment.Center},Dock.Left);
             var info=new StackPanel();
+            var nameRow=new DockPanel();
+            bool hasAlias=s.Aliases.ContainsKey(d.Id);
+            var renameBtn=new Button
+            {
+                Content="重命名",FontSize=11,Padding=new Thickness(7,2,7,2),
+                Margin=new Thickness(6,0,0,0),MinHeight=22,VerticalAlignment=VerticalAlignment.Center
+            };
+            Theme.DockChild(nameRow,renameBtn,Dock.Right);
             var name=Theme.Heading(d.Name,14);
             name.TextWrapping=TextWrapping.Wrap;
-            info.Children.Add(name);
+            nameRow.Children.Add(name);
+
+            var editRow=new DockPanel{Visibility=Visibility.Collapsed};
+            var editBox=new TextBox{Text=d.Name,FontSize=13,Padding=new Thickness(6,2,6,2),VerticalContentAlignment=VerticalAlignment.Center};
+            var editActions=Theme.Row();
+            var saveBtn=new Button{Content="保存",FontSize=11,Padding=new Thickness(7,2,7,2),Margin=new Thickness(4,0,0,0),MinHeight=24,Background=Theme.Brush("#246257")};
+            var cancelBtn=new Button{Content="取消",FontSize=11,Padding=new Thickness(7,2,7,2),Margin=new Thickness(4,0,0,0),MinHeight=24};
+            editActions.Children.Add(saveBtn);
+            if(hasAlias)
+            {
+                var resetBtn=new Button{Content="默认",ToolTip="恢复设备原始名称",FontSize=11,Padding=new Thickness(6,2,6,2),Margin=new Thickness(4,0,0,0),MinHeight=24};
+                resetBtn.Click+=(_,_)=>FinishRename(true,clear:true);
+                editActions.Children.Add(resetBtn);
+            }
+            editActions.Children.Add(cancelBtn);
+            Theme.DockChild(editRow,editActions,Dock.Right);
+            editRow.Children.Add(editBox);
+
+            void FinishRename(bool save,bool clear=false)
+            {
+                editingName=false;
+                editRow.Visibility=Visibility.Collapsed;
+                nameRow.Visibility=Visibility.Visible;
+                if(save)
+                {
+                    string alias=clear?"":editBox.Text.Trim();
+                    if(alias=="")s.Aliases.Remove(d.Id);
+                    else s.Aliases[d.Id]=alias;
+                    Dispatcher.BeginInvoke(new Action(app.Apply));
+                }
+                else Dispatcher.BeginInvoke(new Action(app.Render));
+            }
+            renameBtn.Click+=(_,_)=>
+            {
+                editingName=true;
+                nameRow.Visibility=Visibility.Collapsed;
+                editRow.Visibility=Visibility.Visible;
+                editBox.Text=d.Name;
+                editBox.Focus();
+                editBox.SelectAll();
+            };
+            saveBtn.Click+=(_,_)=>FinishRename(true);
+            cancelBtn.Click+=(_,_)=>FinishRename(false);
+            editBox.PreviewKeyDown+=(_,e)=>{if(e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Escape){e.Handled=true;FinishRename(e.Key==System.Windows.Input.Key.Enter);}};
+
+            info.Children.Add(nameRow);
+            info.Children.Add(editRow);
             var subtitle=Theme.Label(d.Connection+"   ·   "+(show?d.State:"已隐藏"),12,Theme.Muted);
             subtitle.Margin=new Thickness(0,3,0,0);
             info.Children.Add(subtitle);
