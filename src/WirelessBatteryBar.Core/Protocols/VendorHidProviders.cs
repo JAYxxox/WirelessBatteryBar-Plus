@@ -84,6 +84,18 @@ public static class VendorHidProviders
     {
         if (Find(e) is not {} p || p.Name!=family) return null;
         ReadOnlySpan<byte> r=report;
+        if(p.Family==FlydigiDInput)
+        {
+            // Apex 4 device info. A zero byte right after wake is not a valid reading.
+            if(r.Length!=32 || r is not [4,0xff,0xf0,0x54,..] || r[15]!=0xec || r[13] is not (0 or 1)) return null;
+            int step=r[11]&15, status=r[11]>>4;
+            if(r[11]==0 || step>5 || status>2) return null;
+            return Reading(e,p,status==2?100:step*20,status!=0,true) with
+            {
+                Name="飞智 八爪鱼 4", Connection=r[13]==1?"USB":"2.4G",
+                State=status switch { 1=>"充电中", 2=>"已充满", _=>"放电中" }
+            };
+        }
         if (p.Family is Haste or Scope or Nova5 or Nova7 or Aerox or Rival or Flydigi && r is [0,..]) r=r[1..];
         (int level,bool? charging)? value=(p.Family,r.Length) switch
         {
@@ -141,6 +153,7 @@ public static class VendorHidProviders
 
     internal static byte[]? Query(Endpoint e) => ProtocolMatrix.Lookup(e) is {} p ? p.Family switch
     {
+        FlydigiDInput=>[5,0xec],
         Ultimate3C=>[0x81,0x85,0xc0], McInfo=>[0x4d,1,1,0,0,9,0,0,8],
         McAudio=>[0x55,0xaa,1,0,1,0,1,11,0], Bragi=>[0,2,9,2,15],
         CorsairVoid=>[0xc9,0x64], NovaElite=>[1,0xb0], Nova7 or Nova5=>[0,0xb0], Aerox=>[0,0xd2], Rival=>[0,0xaa,1],
@@ -185,6 +198,21 @@ public static class VendorHidProviders
         }
 
         var query=Query(e);
+        if(p.Family==FlydigiDInput)
+        {
+            if(!e.Product.Equals("Flydigi VADER3",StringComparison.OrdinalIgnoreCase)) return null;
+            for(int attempt=0;attempt<3;attempt++)
+            {
+                try
+                {
+                    using var session=new HidSession(e,true);
+                    var info=session.Exchange(query,r=>Parse(e,family,r)!=null,400);
+                    return Parse(e,family,info);
+                }
+                catch(OperationCanceledException) when(attempt<2) { Thread.Sleep(attempt==0 ? 700 : 1900); }
+            }
+            return null;
+        }
         using var io=new HidSession(e,query!=null);
         bool modern=false;
         if(p.Family==Flydigi && active)

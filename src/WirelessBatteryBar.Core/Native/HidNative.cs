@@ -50,6 +50,16 @@ internal static partial class Native
             if (HidP_GetCaps(data,out var caps)!=0x110000 ||
                 (caps.UsagePage,caps.Usage,caps.InputLength,caps.OutputLength,caps.FeatureLength)
                     != (e.Page,e.Usage,e.Input,e.Output,e.Feature)) return false;
+            // This receiver exposes a 31-byte value array. Windows cannot initialize
+            // the report by ID, so validate the complete output descriptor directly.
+            if(p.Family==Family.FlydigiDInput)
+            {
+                ushort count=1;
+                var fields=new StandardHidBatteryProvider.ValueCaps[1];
+                return !feature && id==5 && caps.OutputValues==1 && caps.OutputButtons==0 &&
+                    StandardHidBatteryProvider.HidP_GetValueCaps(1,fields,ref count,data)==0x110000 &&
+                    count==1 && fields[0] is { Page:0xffa0, ReportId:5, UsageMin:5, IsRange:0, BitSize:8, ReportCount:31 };
+            }
             int length=feature ? e.Feature : e.Output;
             return length>0 && HidP_InitializeReportForID(feature ? 2 : 1,id,data,new byte[length],length)==0x110000;
         }

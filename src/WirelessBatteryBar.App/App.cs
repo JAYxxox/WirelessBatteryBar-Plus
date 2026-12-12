@@ -103,7 +103,7 @@ internal sealed class App : Application
     void Render(DeviceBatteryInfo[] readings,bool forceFlyout=false,bool forceSettings=false)
     {
         if(widget is null || flyout is null || tray is null) return;
-        var all=readings
+        var all=readings.Where(d=>Options.ShowDisconnectedBluetooth || d.State!=DeviceBatteryInfo.Disconnected)
             .Select(d=>Options.Aliases.TryGetValue(d.Id,out var alias)?d with {Name=alias}:d).ToArray();
         var devices=Options.Visible(all);
         if(settings is {} s && (forceSettings || s.IsVisible)) s.Render(all);

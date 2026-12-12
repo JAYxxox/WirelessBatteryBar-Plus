@@ -6,6 +6,7 @@ public record DeviceBatteryInfo(string Id, string Name, DeviceCategory Category,
     string Protocol, int? BatteryPercent, string Hardware = "", string State = "已连接",
     bool IsApproximate = false, int? Millivolts = null)
 {
+    public const string Disconnected = "已配对 · 未连接";
     public const string Sleeping = "休眠中 · 上次读数";
     public DateTimeOffset Updated { get; init; } = DateTimeOffset.Now;
 }

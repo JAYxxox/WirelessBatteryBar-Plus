@@ -14,7 +14,7 @@ public sealed class AppSettings
     }
 
     public DeviceBatteryInfo[] Visible(IEnumerable<DeviceBatteryInfo> all) =>
-        all.Where(d => !HiddenDevices.Contains(d.Id) && (Unknown || d.Protocol != "2.4G 接收器")).ToArray();
+        all.Where(d => (ShowDisconnectedBluetooth || d.State != DeviceBatteryInfo.Disconnected) && !HiddenDevices.Contains(d.Id) && (Unknown || d.Protocol != "2.4G 接收器")).ToArray();
 
     public void CycleMode() => Mode = (DisplayMode)(((int)Mode + 1) % Enum.GetValues<DisplayMode>().Length);
 
@@ -30,6 +30,7 @@ public sealed class AppSettings
     public int Interval { get; set; } = 30;
     public int Threshold { get; set; } = 20;
     public bool Alerts { get; set; } = true;
+    public bool ShowDisconnectedBluetooth { get; set; }
     public bool Unknown { get; set; } = true;
     public Dictionary<string,string> Aliases { get; set; } = new();
 }

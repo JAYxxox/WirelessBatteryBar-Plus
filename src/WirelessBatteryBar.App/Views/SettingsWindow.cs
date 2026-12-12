@@ -14,7 +14,7 @@ internal sealed class SettingsWindow : Window
     readonly Border page=new();
     readonly Button manage, general;
     readonly ComboBox mode=new();
-    readonly CheckBox widget,tray,unknown,alerts,startup;
+    readonly CheckBox widget,tray,unknown,alerts,startup,disconnected;
     readonly Border hint=new();
     readonly TextBlock pollHint=Theme.Label("",11,Theme.Muted);
     string? lastManagerKey;
@@ -73,6 +73,7 @@ internal sealed class SettingsWindow : Window
         rows.Children.Add(pollHint);
         Select("低电量阈值（%）",thresholds,Array.IndexOf(thresholds,s.Threshold),i=>s.Threshold=thresholds[i]);
         alerts=Check("低电量提醒",v=>s.Alerts=v);
+        disconnected=Check("显示已配对但未连接的蓝牙设备",v=>s.ShowDisconnectedBluetooth=v);
         unknown=Check("显示协议待适配的接收器",v=>s.Unknown=v);
         startup=Check("开机自启",v=>SettingsStore.Startup=v);
 
@@ -118,6 +119,7 @@ internal sealed class SettingsWindow : Window
         mode.SelectedIndex=(int)s.Mode;
         widget.IsChecked=s.Widget;
         tray.IsChecked=s.Tray;
+        disconnected.IsChecked=s.ShowDisconnectedBluetooth;
         unknown.IsChecked=s.Unknown;
         alerts.IsChecked=s.Alerts;
         startup.IsChecked=SettingsStore.Startup;

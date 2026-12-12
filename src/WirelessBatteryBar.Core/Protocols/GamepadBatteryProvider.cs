@@ -18,6 +18,18 @@ public static class GamepadBatteryProvider
         }
         return devices;
     }
+    internal static DeviceBatteryInfo[] IdentifyFlydigi(Endpoint[] endpoints,DeviceBatteryInfo[] devices)
+    {
+        var pads=endpoints.Where(e=>e.Page==1 && e.Usage==5 && e.Path.Contains("&ig_",StringComparison.OrdinalIgnoreCase)).ToArray();
+        var slots=devices.Where(d=>d.Protocol=="XInput 1.4").ToArray();
+        if(pads.Length!=1 || slots.Length!=1 || pads[0].Hardware!="045E:028E" ||
+            !pads[0].Product.Equals("Controller (Flydigi VADER3)",StringComparison.OrdinalIgnoreCase)) return devices;
+        var e=pads[0];
+        var pad=slots[0] with {Id=e.Group,Name="Flydigi 手柄",Hardware=e.Hardware,Connection="2.4G",
+            State=slots[0].BatteryPercent.HasValue ? slots[0].State : "已识别 · 无电量数据"};
+        return devices.Select(d=>d==slots[0]?pad:d).ToArray();
+    }
+
     internal const string Wgi = "Windows.Gaming.Input";
 
     internal static int? Percent(string hardware, int? remaining, int? full)

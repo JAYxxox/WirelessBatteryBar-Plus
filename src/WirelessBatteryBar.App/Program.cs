@@ -26,7 +26,7 @@ internal static class Program
             var result=new BatteryMonitorService().ScanAsync().GetAwaiter().GetResult();
             var options=new JsonSerializerOptions {WriteIndented=true, Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
             options.Converters.Add(new JsonStringEnumConverter());
-            output.WriteLine(JsonSerializer.Serialize(args.Contains("--diagnostics")?(object)result:result.Devices,options));
+            output.WriteLine(JsonSerializer.Serialize(args.Contains("--diagnostics")?(object)result:result.Devices.Where(d=>d.State!=DeviceBatteryInfo.Disconnected).ToArray(),options));
             return 0;
         }
         using var mutex=new Mutex(true,@"Local\WirelessBatteryBar.Desktop",out bool first);

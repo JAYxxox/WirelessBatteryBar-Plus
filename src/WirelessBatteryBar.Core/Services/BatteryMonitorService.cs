@@ -61,6 +61,7 @@ public sealed class BatteryMonitorService
     {
         // Update 2.4G receiver cache from raw wireless readings BEFORE collapsing wired USB + 2.4G display pairs.
         var raw=devices.ToArray();
+        if(present!=null) raw=GamepadBatteryProvider.IdentifyFlydigi(present,raw);
         var cached=present!=null ? cache.Apply(present,raw) : raw;
         return (Merge(cached), cached);
     }
@@ -92,12 +93,12 @@ public sealed class BatteryMonitorService
                 foreach(var d in await read())
                 {
                     devices.Add(d);
-                    diagnostics.Add(new(d.Name,d.Hardware,"",0,0,0,d.Protocol,d.BatteryPercent is int pct ? pct+"%" : "系统未返回有效电量",null));
+                    diagnostics.Add(new(d.Name,d.Hardware,"",0,0,0,d.Protocol,d.BatteryPercent is int pct ? pct+"%" : d.State==DeviceBatteryInfo.Disconnected ? d.State : "系统未返回有效电量",null));
                 }
             }
             catch(Exception ex){ diagnostics.Add(new(provider,"","",0,0,0,provider,ex.Message,null)); }
         }
-        var other=Task.WhenAll(Worker("PnP",()=>Other("Bluetooth PnP",()=>Task.FromResult(BluetoothBatteryProvider.Pnp()))),
+        var other=Task.WhenAll(Worker("PnP",()=>Other("Bluetooth PnP",BluetoothBatteryProvider.Pnp)),
             Worker("GATT",()=>Other("BLE GATT",BluetoothBatteryProvider.Gatt)),
             Worker("WGI",()=>Other("WGI",()=>Task.FromResult(GamepadBatteryProvider.WindowsControllers()))),
             Worker("XInput",()=>Other("XInput",()=>Task.FromResult(GamepadBatteryProvider.XInput()))));
@@ -193,6 +194,12 @@ public sealed class BatteryMonitorService
     }
     public static DeviceBatteryInfo? Generic(Endpoint[] group)
     {
+        var flydigi=group.FirstOrDefault(e=>ProtocolMatrix.Lookup(e)?.Family==Family.FlydigiDInput && e.Product.Equals("Flydigi VADER3",StringComparison.OrdinalIgnoreCase));
+        if(flydigi!=null) return flydigi.Device("Flydigi DInput",null,DeviceCategory.Gamepad,"未返回电量") with { Name="飞智 手柄" };
+        var headset=group.FirstOrDefault(e=>e.Hardware=="0D8C:0331" &&
+            e.Product.Equals("XIBERIA S21GS PRO",StringComparison.OrdinalIgnoreCase) &&
+            e.Page==0xff82 && e.Usage==1 && e.Input==64 && e.Output==64);
+        if(headset!=null) return headset.Device("XIBERIA USB HID",null,DeviceCategory.Headset,"接收器已识别 · 无电量数据");
         var endpoint=group.FirstOrDefault(e=>e.Hardware!="0B05:1939" && (e.Hardware=="3554:FA09" || VendorHidProviders.Match(e)!=null ||
             Regex.IsMatch(e.Product,@"2[.]4\s*g|wireless receiver|dongle|无线接收器",RegexOptions.IgnoreCase)));
         if(endpoint==null) return null;

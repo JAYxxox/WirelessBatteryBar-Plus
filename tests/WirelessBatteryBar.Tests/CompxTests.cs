@@ -45,6 +45,18 @@ public class CompxTests
         Assert.Null(CompxAulaHidProvider.Parse(r,20));
     }
 
+    [Fact]
+    public void Atk8kReceiverUsesOnlyTheCompxPort()
+    {
+        var e = Receiver with { Vid=0x373b, Pid=0x1278, Input=17, Output=17 };
+        Assert.True(CompxAulaHidProvider.Matches(e));
+        var mouse = CompxAulaHidProvider.Describe(e,[e],42,"放电中");
+        Assert.Equal(DeviceCategory.Mouse,mouse.Category);
+        Assert.Equal("2.4G",mouse.Connection);
+        Assert.False(CompxAulaHidProvider.Matches(e with { Page=0xff06, Input=49, Output=49 }));
+        Assert.False(CompxAulaHidProvider.Matches(e with { Path="mi_02" }));
+    }
+
     [Theory]
     [InlineData(8,7,1,70,"充电中")]
     [InlineData(9,10,0,100,"放电中")]

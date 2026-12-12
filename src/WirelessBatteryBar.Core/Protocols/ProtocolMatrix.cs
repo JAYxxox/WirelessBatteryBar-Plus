@@ -9,7 +9,7 @@ internal enum Family
     Hidpp, Moon, Sapjoy, Aula, MHub, Compx, Areson, AresonInput,
     Razer, CloudCore, Alpha, Haste, Scope, Raikiri, Slipstream,
     NovaElite, Nova7, Nova5, Aerox, Rival, CorsairVoid, Rapoo, Rapoo2, RapooKeyboard,
-    EightBitDo, GameSirStatus, Flydigi, CloudIII, MediaTek, Telink, Ultimate3C, McInfo, McAudio, Bragi
+    EightBitDo, GameSirStatus, Flydigi, FlydigiDInput, CloudIII, MediaTek, Telink, Ultimate3C, McInfo, McAudio, Bragi
 }
 
 // Windows lengths include the report ID, even when it is zero. No wildcard writes.
@@ -60,6 +60,7 @@ internal static class ProtocolMatrix
         Add(Compx,"VXE / VGN / ME5",mouse,0x3554,[0xf58a,0xf505,0xf5bc],1,0xff02,2,17,17);
         Add(Compx,"VXE / VGN",mouse,0x3554,[0xf58c,0xf506],1,0xff02,2,17,17,usb:true);
         Add(Compx,"VXE",mouse,0x373b,[0x1273],1,0xff02,2,17,17,usb:true);
+        Add(Compx,"ATK",mouse,0x373b,[0x1278],1,0xff02,2,17,17);
         Add(Compx,"Pulsar",mouse,0x3710,[0x5406,0x5502],1,0xff02,2,17,17);
         Add(Compx,"Pulsar",mouse,0x3710,[0x3414,0x3510,0x3524],1,0xff02,2,17,17,usb:true);
         Add(Areson,"Redragon M915",mouse,0x25a7,[0xfa07],1,0xff02,2,0,0,17);
@@ -89,6 +90,7 @@ internal static class ProtocolMatrix
             [0x1838,0x1878,0x1852,0x185c,0x1858,0x1840,0x1848,0x1860],3,0xffc0,1,65,65);
         Add(Rival,"SteelSeries Rival 3",mouse,0x1038,[0x1830,0x1872],3,0xffc0,1,65,65);
         // Only the vendor channel: never touch a controller's XInput collection.
+        Add(FlydigiDInput,"Flydigi DInput",pad,0x04b4,[0x2412],2,0xffa0,1,32,32);
         Add(Flydigi,"Flydigi Vader 5 Pro",pad,0x37d7,[0x2401],1,0xffa0,1,33,33);
         Add(Razer,"Razer Basilisk V3 Pro",mouse,0x1532,[0x00ab],2,1,6,9,2,91,0x1f);
         Add(Razer,"Razer DeathStalker / BlackWidow",keyboard,0x1532,[0x0296,0x02c9],2,1,2,8,0,91,0x9f);

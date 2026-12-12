@@ -16,7 +16,7 @@ internal static partial class Native
 }
 public static class BluetoothBatteryProvider
 {
-    public static string Clean(string name) => Regex.Replace(name.Trim(),@"(?:\s+(?:Hands-Free(?: AG(?: Audio)?)?|Avrcp Transport|Stereo))+$","",RegexOptions.IgnoreCase).Trim();
+    public static string Clean(string name) => Regex.Replace(name.Trim(),@"(?:\s+(?:Hands-Free(?: AG(?: Audio)?| HF)?|Avrcp Transport|Stereo))+$","",RegexOptions.IgnoreCase).Trim();
     public static DeviceCategory Category(string name) => name.ToLowerInvariant() switch
     {
         var s when Regex.IsMatch(s,"buds|earbud|耳塞|airpods") => DeviceCategory.Earbuds,
@@ -28,7 +28,34 @@ public static class BluetoothBatteryProvider
     };
     static readonly Native.PropertyKey Battery = new(new("104EA319-6EE2-4701-BD47-8DDBF425BBE5"),2);
     static readonly Guid DeviceKey = new("A45C254E-DF1C-4EFD-8020-67D146A850E0");
-    internal static List<DeviceBatteryInfo> Pnp()
+    internal static async Task<List<DeviceBatteryInfo>> Pnp()
+    {
+        using var timeout = new CancellationTokenSource(2500);
+        async Task<string[]> Connected(string selector)
+        {
+            const string address = "System.Devices.Aep.DeviceAddress";
+            const string container = "System.Devices.Aep.ContainerId";
+            var found = await DeviceInformation.FindAllAsync(selector, new[]{address,container}).AsTask(timeout.Token);
+            var ids = new List<string>();
+            foreach(var item in found)
+            {
+                if(item.Properties.TryGetValue(address,out var value) && value is string mac)
+                    ids.Add(mac.Replace(":","").Replace("-",""));
+                if(item.Properties.TryGetValue(container,out var guid) && guid is Guid id && id!=Guid.Empty)
+                    ids.Add(id.ToString());
+            }
+            return ids.ToArray();
+        }
+        var classic = Connected(BluetoothDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected));
+        var le = Connected(BluetoothLEDevice.GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus.Connected));
+        var online = (await Task.WhenAll(classic,le)).SelectMany(x=>x).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return PnpReadings(online);
+    }
+
+    internal static bool IsOnline(HashSet<string> online,string id,byte[] container) =>
+        online.Contains(id) || (container.Length==16 && online.Contains(new Guid(container).ToString()));
+
+    static List<DeviceBatteryInfo> PnpReadings(HashSet<string> online)
     {
         var devices = new List<DeviceBatteryInfo>();
         var list = Native.AllClasses(0,null,0,6);
@@ -53,7 +80,9 @@ public static class BluetoothBatteryProvider
                 byte[] container = Native.Property(list,ref data,Native.Container,out _);
                 string id = address.Success ? address.Groups[1].Value.ToUpperInvariant() : container.Length == 16 ? new Guid(container).ToString() : instance.ToString();
                 if (string.IsNullOrWhiteSpace(name)) name = $"蓝牙设备 ({id})";
-                devices.Add(new("bt:"+id,name,Category(name),"蓝牙","Windows PnP",raw[0]));
+                bool connected = IsOnline(online,id,container);
+                devices.Add(new("bt:"+id,name,Category(name),"蓝牙","Windows PnP",connected ? raw[0] : null,
+                    State: connected ? "已连接" : DeviceBatteryInfo.Disconnected));
             }
         }
         finally { Native.SetupDiDestroyDeviceInfoList(list); }

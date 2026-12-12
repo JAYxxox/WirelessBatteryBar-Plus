@@ -17,7 +17,7 @@ internal static class StandardHidBatteryProvider
         public ushort UsageMin, UsageMax, StringMin, StringMax, DesignatorMin, DesignatorMax, DataMin, DataMax;
     }
 
-    [DllImport("hid")] static extern int HidP_GetValueCaps(int type,[Out] ValueCaps[] caps,ref ushort count,IntPtr data);
+    [DllImport("hid")] internal static extern int HidP_GetValueCaps(int type,[Out] ValueCaps[] caps,ref ushort count,IntPtr data);
     [DllImport("hid")] static extern int HidP_GetUsageValue(int type,ushort page,ushort link,ushort usage,out uint value,IntPtr data,byte[] report,int size);
     public static DeviceBatteryInfo? Read(Endpoint e)
     {
