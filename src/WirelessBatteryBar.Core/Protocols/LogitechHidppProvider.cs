@@ -22,7 +22,7 @@ public static class LogitechHidppProvider
         if (feature is not (0x1004 or 0x1000) || r[4]>100) return null;
         return (r[4],r[6] switch {1 or 2 or 4=>"充电中",3=>"已充满",0=>"放电中",_=>"状态未知"},null);
     }
-    internal static List<DeviceBatteryInfo> Read(Endpoint e)
+    internal static List<DeviceBatteryInfo> Read(Endpoint e, IProgress<DeviceBatteryInfo>? progress, CancellationToken token)
     {
         HidSession? session = null;
         try
@@ -30,29 +30,41 @@ public static class LogitechHidppProvider
             return ReadSlots(e,(frame,accept) =>
             {
                 session ??= new HidSession(e,true);
-                try { return session.Exchange(frame,accept,180); }
+                try { return session.Exchange(frame,accept,280); }
                 catch { session.Dispose(); session=null; throw; }
-            });
+            },progress,token);
         }
         finally { session?.Dispose(); }
     }
 
-    internal static List<DeviceBatteryInfo> ReadSlots(Endpoint e, Func<byte[],Func<byte[],bool>,byte[]> exchange)
+    internal static List<DeviceBatteryInfo> ReadSlots(Endpoint e, Func<byte[],Func<byte[],bool>,byte[]> exchange,
+        IProgress<DeviceBatteryInfo>? progress = null, CancellationToken token = default)
     {
         var devices = new List<DeviceBatteryInfo>();
         foreach(byte index in new byte[]{1,2,3,4,5,6,255})
         {
-            bool unavailable=false;
+            bool retried=false, unavailable=false;
             byte[]? Send(byte feature,byte function,params byte[] args)
             {
                 byte id = (byte)(e.Output == 7 ? 0x10 : 0x11);
                 byte[] frame = [id,index,feature,function,..args];
-                var r = exchange(frame,r=>r.Length>=7 && r[0]==id && r[1]==index &&
-                    ((r[2]==feature && r[3]==function) || (r[2] is 0x8f or 0xff && r[3]==feature && r[4]==function)));
+                bool Accept(byte[] r) =>r.Length>=7 && r[0]==id && r[1]==index &&
+                    ((r[2]==feature && r[3]==function) || (r[2] is 0x8f or 0xff && r[3]==feature && r[4]==function));
+                byte[] r;
+                token.ThrowIfCancellationRequested();
+                try { r = exchange(frame,Accept); }
+                catch(Exception ex) when (!retried && !token.IsCancellationRequested && ex is IOException or OperationCanceledException or TimeoutException)
+                {
+                    // Read disposes the failed session. Replay only the interrupted query.
+                    retried=true;
+                    r = exchange(frame,Accept);
+                }
                 unavailable = r[2]==0x8f && r[5] is 8 or 9;
                 return r[2] is 0x8f or 0xff ? null : r;
             }
             byte Resolve(int feature) => Send(0,0x0a,(byte)(feature>>8),(byte)feature)?[4] ?? 0;
+            if(token.IsCancellationRequested) break;
+            int before=devices.Count;
             try
             {
                 var ping = Send(0,0x1a,0,0,0xaa);
@@ -88,6 +100,8 @@ public static class LogitechHidppProvider
             }
             catch(OperationCanceledException) { }
             catch(IOException) { }
+            catch(TimeoutException) { }
+            finally { if(devices.Count>before && !token.IsCancellationRequested) progress?.Report(devices[^1]); }
         }
         return devices;
     }

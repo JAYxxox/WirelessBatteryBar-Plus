@@ -38,10 +38,18 @@ public static class SettingsStore
         catch(Exception ex) when(StorageError(ex)) { System.Diagnostics.Trace.TraceWarning(ex.Message); }
     }
     const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    internal static string? StartupCommand(string directory)
+    internal static string? StartupCommand(string directory, string? processPath = null)
     {
-        var exe=Path.Combine(directory,"WirelessBatteryBar.App.exe");
-        return File.Exists(exe) ? "\"" + Path.GetFullPath(exe) + "\"" : null;
+        if (processPath != null && processPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            && !Path.GetFileName(processPath).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)
+            && File.Exists(processPath))
+            return $"\"{Path.GetFullPath(processPath)}\"";
+        foreach (string name in new[] { "WirelessBatteryBar.exe", "WirelessBatteryBar.App.exe" })
+        {
+            var candidate = Path.Combine(directory, name);
+            if (File.Exists(candidate)) return $"\"{Path.GetFullPath(candidate)}\"";
+        }
+        return null;
     }
     public static bool Startup
     {
@@ -50,7 +58,7 @@ public static class SettingsStore
             try
             {
                 using var k=Registry.CurrentUser.OpenSubKey(Run);
-                return StartupCommand(AppContext.BaseDirectory) is string expected &&
+                return StartupCommand(AppContext.BaseDirectory, Environment.ProcessPath) is string expected &&
                     string.Equals(expected,k?.GetValue("WirelessBatteryBar") as string,StringComparison.OrdinalIgnoreCase);
             }
             catch(Exception ex) when(StorageError(ex)) { return false; }
@@ -61,7 +69,7 @@ public static class SettingsStore
             {
                 using var k=Registry.CurrentUser.CreateSubKey(Run);
                 if(!value) k.DeleteValue("WirelessBatteryBar",false);
-                else if(StartupCommand(AppContext.BaseDirectory) is string command) k.SetValue("WirelessBatteryBar",command);
+                else if(StartupCommand(AppContext.BaseDirectory, Environment.ProcessPath) is string command) k.SetValue("WirelessBatteryBar",command);
             }
             catch(Exception ex) when(StorageError(ex)) { System.Diagnostics.Trace.TraceWarning(ex.Message); }
         }

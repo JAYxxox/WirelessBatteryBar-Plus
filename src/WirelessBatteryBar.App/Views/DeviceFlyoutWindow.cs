@@ -28,6 +28,10 @@ internal sealed class DeviceFlyoutWindow : Window
         var summary=new DockPanel{Margin=new Thickness(0,5,0,5)};mode=Theme.Button("",app.Cycle,"切换任务栏样式");DockPanel.SetDock(mode,Dock.Right);summary.Children.Add(mode);summary.Children.Add(count);body.Children.Add(summary);
         body.Children.Add(new ScrollViewer{Content=cards,MaxHeight=Math.Min(420,SystemParameters.WorkArea.Height*.55),VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         var footer=new DockPanel{Margin=new Thickness(0,7,0,0)};
+        var exit=Theme.Button("退出",app.Shutdown,"退出无线设备电量");
+        exit.Tag="Exit";
+        DockPanel.SetDock(exit,Dock.Right);
+        footer.Children.Add(exit);
         var switches=Theme.Row();switches.Children.Add(startup);switches.Children.Add(alerts);DockPanel.SetDock(switches,Dock.Right);footer.Children.Add(switches);footer.Children.Add(time);body.Children.Add(footer);
         startup.Click+=(_,_)=>{SettingsStore.Startup=startup.IsChecked==true;startup.IsChecked=SettingsStore.Startup;};
         alerts.Click+=(_,_)=>{app.Options.Alerts=alerts.IsChecked==true;app.Apply();};
@@ -67,7 +71,7 @@ internal sealed class DeviceFlyoutWindow : Window
         var badges=Theme.Row();badges.Margin=new Thickness(0,3,0,1);
         string connection=d.Protocol.StartsWith("HID++")?"2.4G · HID++":d.Connection;
         badges.Children.Add(new Border{Child=Theme.Label(connection,10,Theme.Battery(100)),Background=Theme.Brush("#23413C"),CornerRadius=new CornerRadius(4),Padding=new Thickness(5,1,5,1),Margin=new Thickness(0,0,5,0)});
-        string state=d.State.Contains("待适配")?"协议待适配":d.State=="充电中"?d.State:d.BatteryPercent<=app.Options.Threshold?"低电量":d.State;
+        string state=d.State.Contains("待适配")?"协议待适配":d.State is "充电中" or DeviceBatteryInfo.Sleeping?d.State:d.BatteryPercent<=app.Options.Threshold?"低电量":d.State;
         badges.Children.Add(Theme.Label(state,11,Theme.Muted));middle.Children.Add(badges);row.Children.Add(middle);body.Children.Add(row);
         if(expanded.Contains(d.Id))
         {

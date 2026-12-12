@@ -8,16 +8,18 @@ public sealed class BatteryMonitorService
     readonly ConcurrentDictionary<string,byte> activeProviders = new();
     readonly TimeSpan roundLimit;
     readonly Func<Endpoint[]> enumerate;
+    readonly ReceiverCache cache = new(Path.Combine(SettingsStore.DirectoryPath, "cache.json"),
+        Path.Combine(AppContext.BaseDirectory, "cache.json"));
     Task<Snapshot>? round;
     public BatteryMonitorService() : this(Native.Enumerate,TimeSpan.FromSeconds(8)) { }
     internal BatteryMonitorService(Func<Endpoint[]> enumerate,TimeSpan roundLimit)
     { this.enumerate=enumerate; this.roundLimit=roundLimit; }
     public Snapshot Current { get; private set; }=new([],[]);
-    public Task<Snapshot> ScanAsync()
+    public Task<Snapshot> ScanAsync(IProgress<DeviceBatteryInfo>? progress = null)
     {
         lock(sync)
         {
-            if(round==null || round.IsCompleted) round=Scan();
+            if(round==null || round.IsCompleted) round=Scan(progress);
             return round;
         }
     }
@@ -33,7 +35,7 @@ public sealed class BatteryMonitorService
         }
         return unique.OrderBy(d=>d.BatteryPercent==null).ThenBy(d=>d.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
-    async Task<Snapshot> Scan()
+    async Task<Snapshot> Scan(IProgress<DeviceBatteryInfo>? progress)
     {
         var devices=new ConcurrentBag<DeviceBatteryInfo>();
         var diagnostics=new ConcurrentBag<Diagnostic>();
@@ -68,13 +70,14 @@ public sealed class BatteryMonitorService
         }
         var other=Task.WhenAll(Worker("PnP",()=>Other("Bluetooth PnP",()=>Task.FromResult(BluetoothBatteryProvider.Pnp()))),
             Worker("GATT",()=>Other("BLE GATT",BluetoothBatteryProvider.Gatt)),Worker("XInput",()=>Other("XInput",()=>Task.FromResult(GamepadBatteryProvider.XInput()))));
+        Endpoint[]? present=null;
         async Task ScanHid()
         {
             Endpoint[] endpoints=[];
             HidRule[] rules=[];
             await Worker("HID enumeration",() =>
             {
-                endpoints=enumerate();
+                present=endpoints=enumerate();
                 try {rules=HidRule.Load();} catch(Exception ex){ diagnostics.Add(new("protocols.json","","",0,0,0,"自定义 HID",ex.Message,null)); }
                 return Task.CompletedTask;
             }).ConfigureAwait(false);
@@ -96,7 +99,7 @@ public sealed class BatteryMonitorService
                         {
                             provider="HID++";supported=true;
                             if(e.Output==7 && hasLongReading){status="已从长端点读取";continue;}
-                            var slotReadings=LogitechHidppProvider.Read(e);
+                            var slotReadings=LogitechHidppProvider.Read(e,progress,token);
                             hasLongReading |= e.Output==20 && slotReadings.Count>0;
                             found.AddRange(slotReadings.Where(slot=>found.All(existing=>existing.Id!=slot.Id)));
                             status=found.Count==0?"接收器已连接，子设备未返回电量":string.Join(", ",found.Select(x=>x.Name+" "+x.BatteryPercent+"%"));
@@ -105,6 +108,11 @@ public sealed class BatteryMonitorService
                         {
                             provider="MOONDROP";supported=true;
                             if(found.Count==0) d=MoondropHeadsetProvider.Read(e);
+                        }
+                        else if(d==null && CompxAulaHidProvider.Matches(e))
+                        {
+                            provider=CompxAulaHidProvider.Protocol;
+                            d=CompxAulaHidProvider.Read(e,group);
                         }
                         else if(d==null && VendorHidProviders.Match(e) is string vendor)
                         {provider=vendor;d=VendorHidProviders.Read(e,vendor);}
@@ -123,6 +131,8 @@ public sealed class BatteryMonitorService
                 // The receiver itself remains present even when every wireless child is asleep.
                 if(found.Count==0 && group.FirstOrDefault(e=>e.Hardware=="046D:C543" && e.Page==0xff00 && e.Usage==2) is {} lightspeed)
                     found.Add(lightspeed.Device("HID++ 接收器",null,DeviceCategory.Generic,"子设备未返回电量") with {Name="Logitech LIGHTSPEED 接收器"});
+                if(found.Count==0 && group.FirstOrDefault(CompxAulaHidProvider.Matches) is {} compx)
+                    found.Add(CompxAulaHidProvider.Describe(compx,group,null,"子设备未返回电量"));
                 if(found.Count==0 && !supported && Generic(group.ToArray()) is {} generic) found.Add(generic);
                 foreach(var d in found) devices.Add(d);
                 return Task.CompletedTask;
@@ -131,7 +141,10 @@ public sealed class BatteryMonitorService
         try { await Task.WhenAll(ScanHid(),other).WaitAsync(token).ConfigureAwait(false); }
         catch(OperationCanceledException) when(token.IsCancellationRequested)
         { diagnostics.Add(new("扫描","","",0,0,0,"轮询","本轮超时，已返回完成的读数",null)); }
-        return Current=new(Merge(devices),diagnostics.OrderBy(d=>d.Hardware).ThenBy(d=>d.Usage).ToArray());
+        var readings=Merge(devices);
+        if(present!=null) readings=Merge(cache.Apply(present,readings));
+        if(cache.Warning is string warning) diagnostics.Add(new("cache.json","","",0,0,0,"电量缓存",warning,null));
+        return Current=new(readings,diagnostics.OrderBy(d=>d.Hardware).ThenBy(d=>d.Usage).ToArray());
     }
     public static DeviceBatteryInfo? Generic(Endpoint[] group)
     {

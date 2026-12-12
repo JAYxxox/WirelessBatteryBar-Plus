@@ -3,7 +3,15 @@
   <Setter Property="Foreground" Value="#F1F6F5"/><Setter Property="Background" Value="#333A45"/><Setter Property="Cursor" Value="Hand"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
    <Border x:Name="box" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="5"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-   <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="Background" Value="#46565A"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="box" Property="Background" Value="#30665A"/></Trigger></ControlTemplate.Triggers>
+   <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="Background" Value="#46565A"/></Trigger>
+    <MultiTrigger>
+     <MultiTrigger.Conditions>
+      <Condition Property="Tag" Value="Exit"/>
+      <Condition Property="IsMouseOver" Value="True"/>
+     </MultiTrigger.Conditions>
+     <Setter TargetName="box" Property="Background" Value="#814047"/>
+    </MultiTrigger>
+    <Trigger Property="IsPressed" Value="True"><Setter TargetName="box" Property="Background" Value="#30665A"/></Trigger></ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="CheckBox"><Setter Property="Foreground" Value="#D9DEE4"/><Setter Property="Margin" Value="4,6"/></Style>

@@ -19,6 +19,7 @@ internal sealed class App : Application
     SettingsWindow? settings;
     readonly DispatcherTimer hover=new(),leave=new(),anchor=new(),poll=new();
     readonly HashSet<string> alerted=new();
+    DateTimeOffset lastScan;
     bool pinned,busy,exiting;
     internal App()
     {
@@ -41,6 +42,7 @@ internal sealed class App : Application
         foreach(string file in new[]{"DeviceIcons","Theme"})
             Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri($"/WirelessBatteryBar.App;component/Assets/{file}.xaml",UriKind.Relative)});
         widget=new(this);flyout=new(this);tray=new(this);
+        flyout.Closing+=(_,args)=>{if(!exiting){args.Cancel=true;Dismiss();}};
         hover.Interval=TimeSpan.FromMilliseconds(220);leave.Interval=TimeSpan.FromMilliseconds(320);
         hover.Tick+=(_,_)=>{hover.Stop();if(widget.IsMouseOver && !pinned)Open(false);};
         leave.Tick+=(_,_)=>{leave.Stop();if(!pinned && !widget.IsMouseOver && !flyout.IsMouseOver)Dismiss();};
@@ -70,9 +72,10 @@ internal sealed class App : Application
         poll.Interval=TimeSpan.FromSeconds(Math.Clamp(Options.Interval,15,120));
         Render();widget.Align(Options);
     }
-    internal void Render()
+    internal void Render()=>Render(Monitor.Current.Devices);
+    void Render(DeviceBatteryInfo[] readings)
     {
-        var devices=Monitor.Current.Devices.Where(d=>Options.Unknown || d.Protocol!="2.4G 接收器")
+        var devices=readings.Where(d=>Options.Unknown || d.Protocol!="2.4G 接收器")
             .Select(d=>Options.Aliases.TryGetValue(d.Id,out var alias)?d with {Name=alias}:d).ToArray();
         widget.Render(devices,Options);flyout.Render(devices,busy);tray.Render(devices,Options.Tray);
         diagnostics?.Render(Monitor.Current);
@@ -83,10 +86,21 @@ internal sealed class App : Application
         busy=true;
         try
         {
-            var snapshot=await Monitor.ScanAsync();
+            var preview=Monitor.Current.Devices.ToList();
+            var progress=new Progress<DeviceBatteryInfo>(reading=>
+            {
+                if(exiting || !busy || !flyout.IsVisible)return;
+                preview.RemoveAll(d=>d.Id==reading.Id || (d.Protocol=="HID++ 接收器" &&
+                    reading.Id.StartsWith(d.Id+"/",StringComparison.Ordinal)));
+                preview.Add(reading);
+                Render(preview.ToArray());
+            });
+            var snapshot=await Monitor.ScanAsync(progress);
+            lastScan=DateTimeOffset.UtcNow;
             if(exiting)return;
             foreach(var d in snapshot.Devices)
             {
+                if(d.State==DeviceBatteryInfo.Sleeping)continue;
                 if(d.State is "充电中" or "已充满" || d.BatteryPercent>Options.Threshold){alerted.Remove(d.Id);continue;}
                 if(Options.Alerts && Options.Tray && d.BatteryPercent.HasValue && alerted.Add(d.Id))tray.Notify(d);
             }
@@ -102,6 +116,9 @@ internal sealed class App : Application
         if(!flyout.IsVisible)flyout.Show();
         flyout.UpdateLayout();TaskbarInterop.PlaceFlyout(flyout,widget);
         if(pin)Pin();
+        if(DateTimeOffset.UtcNow-lastScan>TimeSpan.FromSeconds(5) ||
+            Monitor.Current.Devices.Any(d=>d.BatteryPercent==null || d.State==DeviceBatteryInfo.Sleeping))
+            _=Refresh();
     }
     internal void TogglePin(){if(pinned)Dismiss();else Open(true);}
     internal void Dismiss(){pinned=false;hover.Stop();leave.Stop();flyout.Hide();}

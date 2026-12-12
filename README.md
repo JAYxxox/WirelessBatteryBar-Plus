@@ -2,6 +2,17 @@
 
 在 Windows 任务栏通知区域旁查看无线鼠标、键盘、耳机和手柄的电量。应用在本机读取 HID、蓝牙和 XInput，无需管理员权限。设备不提供百分比时显示 **—**，估算值带 **≈**。
 
+## 打包与启动
+
+在 Windows x64 上安装 .NET 8 SDK 后，在仓库根目录使用 PowerShell 7 运行以下命令。脚本会发布自包含单文件并执行设备探测。若首次解包失败，脚本会尝试从工作区预解包到本机临时目录并复测。
+
+```powershell
+.\publish.ps1
+.\dist\WirelessBatteryBar.exe
+```
+
+日常使用可直接双击 `dist\WirelessBatteryBar.exe`，无需安装 .NET 运行时。首次启动需要可写的临时目录来解包原生库。框架依赖版可双击下文的 `WirelessBatteryBar.App.exe`，需要 .NET 8 桌面运行时。两个 EXE 都是无控制台的 Windows 图形程序。开机自启记录当前 EXE 的完整路径，移动程序后请重新勾选。用 `dotnet xxx.dll` 启动会受控制台生命周期影响。
+
 ## 使用
 
 启动后默认显示设备图标与电量环。悬停约 220 ms 打开详情，移入卡片可继续查看。单击小组件或托盘图标固定详情，按 Esc 或点击外部关闭。双击设备名后按 Enter 保存别名，展开箭头可查看协议、VID:PID、电压和更新时间。
@@ -12,16 +23,19 @@
 | RingPercent | 紧凑电量环与百分比 |
 | Bars | 类别图标与竖向电量条 |
 
-设置中可调整间距、设备数、轮询间隔和提醒阈值。关闭任务栏小组件可进入仅托盘模式。右键任务栏小组件或托盘图标可打开设置、诊断或退出。
+设置中可调整间距、设备数、轮询间隔和提醒阈值。关闭任务栏小组件可进入仅托盘模式。关闭详情、设置或诊断窗口后程序继续常驻。点击详情卡片底部的「退出」，或右键任务栏小组件、托盘图标选择「退出」即可结束程序。
 
 ## 设备与协议
 
-- **Logitech** · 支持 HID++ 长、短报告，扫描接收器槽位 1–6 与直连地址 FF。优先读取 UnifiedBattery，其次 BatteryStatus、电压估算及旧式寄存器。接收器在线时，休眠或关机的鼠标可能没有读数。
+- **Logitech** · 支持 HID++ 长、短报告，扫描接收器槽位 1–6 与直连地址 FF。优先读取 UnifiedBattery，其次 BatteryStatus、电压估算及旧式寄存器。每次交互超时 280 ms，每个槽位首次超时或 I/O 失败会重开会话重试一次。
 - **MOONDROP GM01 Pro** · 匹配 35D8:0133 的主端点与兼容端点，检查响应头、在线位和电量范围。
 - **蓝牙** · 读取 Windows PnP 电池属性，并查询已连接 BLE 设备的 GATT Battery Service。清理音频端点后缀，通过蓝牙地址和容器标识合并读数。PnP 显示的是 Windows 最近报告的值。
 - **标准 HID 与手柄** · 读取 Battery Strength 和 Battery System 描述符。XInput 档位、DualSense、DualShock 4 和 Switch Pro 的分档电量显示为估算值。
 - **厂商 HID** · 按型号和端点匹配 Razer DeathAdder V2 Pro、SteelSeries Nova Elite、Corsair VOID Elite、HyperX Cloud Alpha 2 / Cloud Core、ASUS ROG Raikiri II 和 Rapoo VT9 Pro。协议参考 [HaloBattery 设备记录](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md) 与 [Razer 电量报告](https://github.com/xzeldon/razer-battery-report)。这些扩展型号仍需对应实机复核。
-- **其他接收器** · 例如 Compx 3554:FA09，仅根据产品信息和同容器的 HID 集合识别。界面显示“协议待适配”。设置可隐藏这类条目。ASUS AURA 0B05:1939 已排除。
+- **AULA / Compx 2.4G** · 支持狼蛛 F108（3554:FA09）的 20 字节查询，以及匹配的 3554 / 25A7 接收器的 17 字节查询。17 字节协议已通过模拟帧测试，仍需对应硬件复核。
+- **其他接收器** · 根据产品信息和同容器的 HID 集合识别。界面显示“协议待适配”。设置可隐藏这类条目。ASUS AURA 0B05:1939 已排除。
+
+2.4G 接收器在线但暂时读不到电量时，显示“休眠中 · 上次读数”，展开详情可查看原采样时间。最近读数保存在 `%AppData%\WirelessBatteryBar\cache.json`，扫描确认接收器拔出后清除。若用户目录禁止写入，将尝试使用 EXE 同目录的 `cache.json` 并在诊断中提示。分发时只复制 EXE。首次扫描尚无有效历史值时仍显示 **—**。打开详情时如有休眠或未知电量，或距上次扫描已超过 5 秒，会自动刷新。HID++ 读数到达后立即预览，实际耗时取决于硬件响应和重试。
 
 ## 自定义 HID 规则
 
@@ -52,7 +66,7 @@
 ```powershell
 $sdk = 'C:\Users\shenx\.dotnet\dotnet.exe'
 & $sdk build WirelessBatteryBar.sln -c Release
-& $sdk test WirelessBatteryBar.sln
+& $sdk test WirelessBatteryBar.sln -c Release
 $app = '.\src\WirelessBatteryBar.App\bin\Release\net8.0-windows10.0.19041.0\WirelessBatteryBar.App.exe'
 & $app --probe-once | ConvertFrom-Json | Format-Table Name, Hardware, BatteryPercent, Protocol
 & $app --probe-once --diagnostics | Set-Content -Encoding utf8 diagnostics.json
