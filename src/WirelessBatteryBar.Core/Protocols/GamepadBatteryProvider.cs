@@ -1,3 +1,6 @@
+using Windows.Devices.Power;
+using Windows.Gaming.Input;
+using Windows.System.Power;
 using System.Runtime.InteropServices;
 namespace WirelessBatteryBar.Core;
 public static class GamepadBatteryProvider
@@ -15,6 +18,91 @@ public static class GamepadBatteryProvider
         }
         return devices;
     }
+    internal const string Wgi = "Windows.Gaming.Input";
+
+    internal static int? Percent(string hardware, int? remaining, int? full)
+    {
+        if (full is not > 0 || remaining is not >= 0 || remaining > full) return null;
+        // Common XInput placeholder capacities, including G7 Pro's fixed 10%.
+        if (full == 1000 && (remaining == 1000 || (hardware == "3537:6701" && remaining == 100)))
+            return null;
+        return (int)Math.Round(100d * remaining.Value / full.Value);
+    }
+
+    internal static List<DeviceBatteryInfo> WindowsControllers()
+    {
+        var devices = new List<DeviceBatteryInfo>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(RawGameController controller, Gamepad? pad)
+        {
+            try
+            {
+                var id = controller.NonRoamableId;
+                if (string.IsNullOrWhiteSpace(id) || seen.Contains(id)) return;
+                string hardware = $"{controller.HardwareVendorId:X4}:{controller.HardwareProductId:X4}";
+                var report = pad?.TryGetBatteryReport();
+                int? Level(BatteryReport? r) => r==null || r.Status==BatteryStatus.NotPresent ? null :
+                    Percent(hardware, r.RemainingCapacityInMilliwattHours,r.FullChargeCapacityInMilliwattHours);
+                if (Level(report) == null) report = controller.TryGetBatteryReport();
+                var pct = Level(report);
+                // Preserve identity even for placeholder reports, until the XInput/HID join.
+                if (!pct.HasValue && pad == null) return;
+                string state = report?.Status switch
+                {
+                    BatteryStatus.Charging => "充电中",
+                    BatteryStatus.Discharging => "放电中",
+                    BatteryStatus.Idle when pct == 100 => "已充满",
+                    _ => "已连接"
+                };
+                seen.Add(id);
+                devices.Add(new((pad == null ? "raw/" : "wgi/") + id, controller.DisplayName,
+                    DeviceCategory.Gamepad, controller.IsWireless ? "无线" : "USB", Wgi, pct, hardware, state));
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+            { /* A controller may disappear between enumeration and report retrieval. */ }
+        }
+        try
+        {
+            foreach (var pad in Gamepad.Gamepads)
+                if (RawGameController.FromGameController(pad) is {} raw) Add(raw, pad);
+            foreach (var raw in RawGameController.RawGameControllers)
+                Add(raw, Gamepad.FromGameController(raw));
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+        { /* WinRT controller collection can reject access while devices are transitioning. */ }
+        return devices;
+    }
+
+    internal static void Deduplicate(List<DeviceBatteryInfo> devices)
+    {
+        var pads = devices.Where(d => d.Category == DeviceCategory.Gamepad).ToArray();
+        var slots = pads.Where(d => d.Protocol == "XInput 1.4").ToArray();
+        var mapped = pads.Where(d => d.Protocol == Wgi && d.Id.StartsWith("wgi/")).ToArray();
+        // XInput has no stable hardware ID. Never use enumeration order to pair multiple pads.
+        foreach (var group in pads.Where(d => d.Hardware.Length > 0).GroupBy(d => d.Hardware))
+        {
+            var wgi = group.Where(d => d.Protocol == Wgi).ToArray();
+            var hid = group.Where(d => d.Protocol != Wgi && d.Protocol != "XInput 1.4").ToArray();
+            if (wgi.Length != 1 || hid.Length != 1) continue;
+            var h = hid[0];
+            if (!wgi[0].BatteryPercent.HasValue) continue;
+            devices.Remove(wgi[0]);
+            if (h.BatteryPercent == null || h.IsApproximate || h.State == DeviceBatteryInfo.Sleeping)
+            {
+                devices.Remove(h);
+                devices.Add(wgi[0] with { Id = h.Id });
+            }
+        }
+        devices.RemoveAll(d => d.Protocol == Wgi && !d.BatteryPercent.HasValue);
+        if (slots.Length != 1 || mapped.Length != 1) return;
+        var pad = mapped[0];
+        // A placeholder identifies the slot but cannot replace its reading on its own.
+        var hardwareMatches = pads.Where(d => d.Protocol != Wgi && d.Protocol != "XInput 1.4" &&
+            d.Hardware == pad.Hardware && d.BatteryPercent.HasValue).ToArray();
+        if (pad.BatteryPercent.HasValue || hardwareMatches.Length == 1)
+            devices.Remove(slots[0]);
+    }
+
     public static DeviceBatteryInfo? Parse(Endpoint e,byte[] r)
     {
         if(r.Length==0) return null;

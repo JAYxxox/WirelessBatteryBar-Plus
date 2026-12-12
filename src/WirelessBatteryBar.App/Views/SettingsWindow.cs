@@ -29,6 +29,7 @@ internal sealed class SettingsWindow : Window
         MaxHeight=SystemParameters.WorkArea.Height;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Background=Theme.Brush("#181A20");
+        IsVisibleChanged+=(_,_)=>{if(!IsVisible)editingName=false;};
         var s=app.Options;
         var body=new StackPanel{Margin=new Thickness(20)};
         var nav=Theme.Row();

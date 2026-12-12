@@ -5,7 +5,7 @@ namespace WirelessBatteryBar.Tests;
 
 public class CompxTests
 {
-    static Endpoint Receiver => new("path","group","2.4G Wireless Receiver",0x3554,0xfa09,0xff02,2,20,20,0);
+    static Endpoint Receiver => new("mi_01","group","2.4G Wireless Receiver",0x3554,0xfa09,0xff02,2,20,20,0);
     static byte[] Capture => Convert.FromHexString("134A0100026411000000000000000000000000D5");
 
     [Fact]
@@ -51,9 +51,9 @@ public class CompxTests
     [InlineData(9,88,0,88,"放电中")]
     public void ShortReports(byte id,byte value,byte power,int level,string state)
     {
-        var e=Receiver with {Vid=0x25a7,Input=17,Output=0,Feature=17};
+        var e=Receiver with {Vid=0x25a7,Pid=0xfa07,Input=0,Output=0,Feature=17};
         Assert.True(CompxAulaHidProvider.Matches(e));
-        Assert.True(CompxAulaHidProvider.Matches(e with {Vid=0x3554,Output=17,Feature=0}));
+        Assert.True(CompxAulaHidProvider.Matches(e with {Vid=0x3554,Pid=0xf58a,Input=17,Output=17,Feature=0}));
         Assert.False(CompxAulaHidProvider.Matches(e with {Feature=0}));
         var r=CompxAulaHidProvider.Request(17);
         Assert.Equal("0804000000000000000000000000000049",Convert.ToHexString(r));

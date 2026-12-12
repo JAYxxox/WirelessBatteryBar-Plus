@@ -30,6 +30,31 @@ internal static partial class Native
     }
     internal static int DetailHeaderSize(int pointerSize) => pointerSize == 8 ? 8 : 6;
     [DllImport("hid")] static extern int HidP_GetCaps(IntPtr data, out HidpCaps caps);
+    [DllImport("hid")] static extern int HidP_InitializeReportForID(int type,byte reportId,IntPtr data,[Out] byte[] buffer,int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Attributes { public int Size; public ushort Vendor,Product,Version; }
+    [DllImport("hid")] static extern bool HidD_GetAttributes(SafeFileHandle handle,ref Attributes attributes);
+
+    // Validate against the open handle, not just the enumeration snapshot. This is a
+    // local HID parser operation and sends no data to the device.
+    internal static bool SupportsRequest(Endpoint e, SafeFileHandle handle, byte id, bool feature)
+    {
+        var attributes=new Attributes { Size=Marshal.SizeOf<Attributes>() };
+        if (!HidD_GetAttributes(handle,ref attributes) || attributes.Vendor!=e.Vid || attributes.Product!=e.Pid ||
+            ProtocolMatrix.Lookup(e) is not {} p || p.Family==Family.AresonInput ||
+            feature != (p.Family is Family.Razer or Family.CloudCore or Family.Areson) ||
+            !HidD_GetPreparsedData(handle,out var data)) return false;
+        try
+        {
+            if (HidP_GetCaps(data,out var caps)!=0x110000 ||
+                (caps.UsagePage,caps.Usage,caps.InputLength,caps.OutputLength,caps.FeatureLength)
+                    != (e.Page,e.Usage,e.Input,e.Output,e.Feature)) return false;
+            int length=feature ? e.Feature : e.Output;
+            return length>0 && HidP_InitializeReportForID(feature ? 2 : 1,id,data,new byte[length],length)==0x110000;
+        }
+        finally { HidD_FreePreparsedData(data); }
+    }
     [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)] internal static extern SafeFileHandle CreateFileW(string path, uint access, int share, IntPtr security, int creation, int flags, IntPtr template);
     internal static SafeFileHandle Open(string path, uint access) => CreateFileW(path, access, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
     internal static readonly PropertyKey Container = new(new("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"),2);
@@ -104,6 +129,8 @@ internal sealed class HidSession : IDisposable
         }
         if (command != null)
         {
+            if (command.Length==0 || !Native.SupportsRequest(endpoint,Handle,command[0],false))
+                throw new InvalidDataException("未验证的 HID 输出报告");
             if (command.Length > endpoint.Output) throw new InvalidDataException("输出报告太长");
             var frame = new byte[endpoint.Output];
             command.CopyTo(frame,0);

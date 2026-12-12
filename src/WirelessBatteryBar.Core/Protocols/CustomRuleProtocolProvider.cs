@@ -24,7 +24,18 @@ public record HidRule(bool Enabled,int Vid,int Pid,int Page,int Usage,string Com
         return result.Count>0?result.ToArray():null;
     }
     public bool Matches(Endpoint e)=>Enabled && Vid>0 && Pid>0 && (Vid,Pid,Page,Usage)==(e.Vid,e.Pid,e.Page,e.Usage) &&
-        Bytes(Prefix) is {Length:>0 and <=64} && Bytes(Command) is {} bytes && bytes.Length<=e.Output && Offset>=0 && Offset<e.Input;
+        Bytes(Prefix) is {Length:>0 and <=64} && Bytes(Command) is {} bytes && bytes.Length==0 && e.Hardware!="0B05:1939" && Offset>=0 && Offset<e.Input;
+    public string? BlockedReason(Endpoint e)
+    {
+        if(!Enabled || Vid<=0 || Pid<=0 || (Vid,Pid,Page,Usage)!=(e.Vid,e.Pid,e.Page,e.Usage)) return null;
+        if(e.Hardware=="0B05:1939") return "自定义规则已停用：0B05:1939 (AURA) 已保护排除";
+        var cmd=Bytes(Command);
+        if(cmd==null) return "自定义规则无效：Command 十六进制格式无效";
+        if(cmd.Length>0) return "自定义规则已停用：Command 非空，当前仅支持空 Command 只读监听";
+        if(Bytes(Prefix) is not {Length:>0 and <=64}) return "自定义规则无效：Prefix 需为 1–64 字节十六进制";
+        if(Offset<0 || Offset>=e.Input) return $"自定义规则无效：Offset {Offset} 超出输入长度 {e.Input}";
+        return null;
+    }
     public int? Parse(byte[] data)
     {
         var prefix=Bytes(Prefix);
@@ -32,10 +43,9 @@ public record HidRule(bool Enabled,int Vid,int Pid,int Page,int Usage,string Com
     }
     internal DeviceBatteryInfo? Read(Endpoint e)
     {
-        var bytes=Bytes(Command);
-        if(bytes==null || !Matches(e) || bytes.Length>e.Output) return null;
-        using var session=new HidSession(e,bytes.Length>0);
-        var reply=session.Exchange(bytes.Length==0?null:bytes,r=>Parse(r)!=null);
+        if(!Matches(e)) return null;
+        using var session=new HidSession(e,false);
+        var reply=session.Exchange(null,r=>Parse(r)!=null);
         return e.Device("自定义 HID",Parse(reply),BluetoothBatteryProvider.Category(Name)) with {Name=Name};
     }
     internal static HidRule[] Load()

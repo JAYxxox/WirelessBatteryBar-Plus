@@ -1,64 +1,198 @@
+using System.Buffers.Binary;
+using static WirelessBatteryBar.Core.Family;
 namespace WirelessBatteryBar.Core;
+
 public static class VendorHidProviders
 {
-    public static string? Match(Endpoint e) => (e.Vid,e.Pid,e.Page,e.Usage) switch
+    static Profile? Find(Endpoint e)
     {
-        (0x1038,0x2244,0xffc0,_) when Interface(e,3) => "SteelSeries Nova Elite",
-        (0x1b1c,0x0a55,0xffc5,1) when Interface(e,3) => "Corsair VOID Elite",
-        (0x03f0,0x08be,0xff13,0xff00) when e.Output==64 => "HyperX Cloud Alpha 2",
-        (0x0951,0x173f,0xff00,1) when Interface(e,3) && e.Feature==64 => "HyperX Cloud Core",
-        (0x0b05,0x1c92,0xff03,1) when Interface(e,4) && e.Output==64 => "ROG Raikiri II",
-        (0x24ae,0x185a,0xff00,2 or 14) when Interface(e,1) => "Rapoo VT9 Pro",
-        (0x1532,0x007d,>=0xff00,_) when Interface(e,2) && e.Feature==91 => "Razer DeathAdder V2 Pro",
-        _=>null
-    };
-    static bool Interface(Endpoint e,int number)=>e.Path.Contains($"mi_{number:D2}",StringComparison.OrdinalIgnoreCase);
-    public static DeviceBatteryInfo? Parse(Endpoint e,string family,byte[] r)
+        var profile = ProtocolMatrix.Lookup(e) ?? ProtocolMatrix.Listener(e);
+        return profile?.Family is Hidpp or Moon or Sapjoy or Aula or MHub or Compx or Areson or AresonInput
+            ? null : profile;
+    }
+
+    public static string? Match(Endpoint e) => Find(e)?.Name;
+
+    static byte Xor(ReadOnlySpan<byte> bytes)
     {
-        (int level,bool charging)? value=(family,r) switch
+        byte result = 0;
+        foreach (byte b in bytes) result ^= b;
+        return result;
+    }
+
+    internal static ushort ModbusCrc(ReadOnlySpan<byte> payload)
+    {
+        int crc=0xffff;
+        foreach (byte b in payload)
         {
-            ("SteelSeries Nova Elite",[1,0xb0,_,_,_,_,<=100,..]) when r.Length>=16 && r[14]!=1 => (r[6],r[15]==2),
-            ("Corsair VOID Elite",[0x64,0,_,0xb1,1 or 2 or 4 or 5,..])=> (r[2]&127,r[4]>=4),
-            ("HyperX Cloud Alpha 2",[0x51,2,<=100,_,_,_,_,..])=>(r[2],(r[6]&128)!=0),
-            ("ROG Raikiri II",[0xb0,0x12,4,_,_,<=100,..]) when r.Length>10=>(r[5],r[10]==1),
-            ("Rapoo VT9 Pro",[0xbb,0xb0,0x42,0x20,3,1 or 2,<=100,..])=>(r[6],r[5]==2),
+            crc^=b;
+            for(int bit=0;bit<8;bit++)
+                crc=(crc>>1)^((crc&1)==1 ? 0xa001 : 0);
+        }
+        return (ushort)crc;
+    }
+
+    static bool ValidMcInfo(ReadOnlySpan<byte> r, bool keyboard)
+    {
+        if (r.Length!=64 || r is not [0x4d,1,1,_,0,9,0,0,0x37,0x38,..] ||
+            r[3]!=(keyboard ? 20 : 16) || r[19]>1 || r[20]==0) return false;
+        int end=8+r[3];
+        if (r[end]!=Xor(r[2..end])) return false;
+        var tail=r[(end+1)..].TrimEnd((byte)0);
+        return tail.IsEmpty || keyboard && tail is [0,0,_] && tail[2]==r[end];
+    }
+
+    internal static byte[] RazerQuery(byte transaction, byte command)
+    {
+        if (transaction is not (0x1f or 0x3f or 0xff or 0x9f) || command is not (0x80 or 0x84))
+            throw new ArgumentOutOfRangeException();
+        byte[] packet = new byte[91];
+        packet[2]=transaction;
+        packet[6]=2;
+        packet[7]=7;
+        packet[8]=command;
+        packet[89]=Xor(packet.AsSpan(3,86));
+        return packet;
+    }
+
+    internal static int? RazerValue(ReadOnlySpan<byte> data, byte transaction, byte command)
+    {
+        if (data.Length == 91 && data[0] == 0) data=data[1..];
+        if (data.Length != 90 || data[0]!=2 || data[1]!=transaction ||
+            data[2..8] is not [0,0,0,2,7,_] || data[7]!=command ||
+            Xor(data[2..88])!=data[88] || (command==0x84 && data[9]>1)) return null;
+        return data[9];
+    }
+
+    static DeviceBatteryInfo Reading(Endpoint e, Profile p, int level, bool? charging, bool approximate=false)
+    {
+        string state=charging switch {true when level==100=>"已充满",true=>"充电中",false=>"放电中",_=>"已连接"};
+        return e.Device(p.Name,level,p.Category,state) with
+        {
+            Name=string.IsNullOrWhiteSpace(e.Product) ? p.Name : e.Product,
+            Connection=e.Path.Contains("bth",StringComparison.OrdinalIgnoreCase) ? "蓝牙" :
+                p.Usb || (e.Vid,e.Pid) is (0x24ae,0x418a or 0x4613 or 0x4824) or (0x3537,0x10c5 or 0x0575)
+                    ? "USB" : "2.4G",
+            IsApproximate=approximate
+        };
+    }
+
+    public static DeviceBatteryInfo? Parse(Endpoint e,string family,byte[] report)
+        => Parse(e,family,report,false);
+
+    internal static DeviceBatteryInfo? Parse(Endpoint e,string family,byte[] report,bool modern)
+    {
+        if (Find(e) is not {} p || p.Name!=family) return null;
+        ReadOnlySpan<byte> r=report;
+        if (p.Family is Haste or Scope or Nova5 or Nova7 or Aerox or Rival or Flydigi && r is [0,..]) r=r[1..];
+        (int level,bool? charging)? value=(p.Family,r.Length) switch
+        {
+            (Ultimate3C,64) when r is [2,4 or 5,0,0,0xc0,0,46,0,..] &&
+                r[18]==0x66 && r[19]==0x20 && r[21]>0 &&
+                ModbusCrc(r[18..])==BinaryPrimitives.ReadUInt16LittleEndian(r[8..]) => (r[21],null),
+            (McInfo,64) when ValidMcInfo(r,e.Pid==0x1015) => (r[20],r[19]==1),
+            (McAudio,64) when r is [0x55,0xaa,1,1,3,0,1,11,1,..] && Xor(r[3..10])==r[10]
+                => (r[9]&127,r[9]>=128),
+            (Bragi,65) when r is [0,1,1,2,0,..] &&
+                BinaryPrimitives.ReadUInt16LittleEndian(r[5..]) is >0 and <=10000 and var raw => ((raw+50)/100,null),
+            (NovaElite,>=16) when r is [1,0xb0,..] && r[14]!=1 => (r[6],r[15]==2),
+            (Nova7,>=4) when r is [0xb0,3,_,>0,..] => (r[2],r[3] is 1 or 2),
+            (Nova5,>=5) when r is [0xb0,not 2,_,_,0 or 1,..] => (r[3],r[4]==1),
+            (Aerox,>=2) when r[0]==0xd2 && (r[1]&127) is >=1 and <=21 => (((r[1]&127)-1)*5,r[1]>=128),
+            (Rival,>=4) when r is [0xaa,_,_,0 or 1,..] => (r[1],r[3]==1),
+            (CorsairVoid,>=5) when r is [0x64,0,_,0xb1,1 or 2 or 4 or 5,..] => (r[2]&127,r[4]>=4),
+            (Slipstream,64) when r is [1,_,2,0,_,_,0,0,..] && r[1]==(p.Usb?0:1)
+                && BinaryPrimitives.ReadUInt16LittleEndian(r[4..]) is <=1000 and var tenths => ((tenths+5)/10,null),
+            (CloudCore,64) when r is [255,18,_,_,_,_,_,_,_,3 or 5,..] &&
+                BinaryPrimitives.ReadUInt16LittleEndian(r[11..]) is >=3000 and <=4500 and var volts
+                    => (Math.Clamp((volts-3300)/9,0,100),r[9]==5),
+            (Alpha,>=7) when r is [0x51,2,..] => (r[2],(r[6]&128)!=0),
+            (Haste,>=6) when r[0]==0x51 && r[4]>0 && r[5]<=2 => (r[4],r[5]!=0),
+            (CloudIII,62) when r is [0x66,0x89 or 0x0d,..] && (r[2]|r[3])!=0 => (r[4],null),
+            (Raikiri,>=11) when r is [0xb0,0x12,4,..] => (r[5],r[10]==1),
+            (Scope,>=9) when r is [0x12,1,..] && r[8]<=1 => (r[5],r[8]==1),
+            (Rapoo,>=7) when r is [0xbb,0xb0,0x42,0x20,3,1 or 2,..] => (r[6],r[5]==2),
+            (Rapoo2,>=9) when r[0]==7 && r[7] is 1 or 2 => (r[8],r[7]==2),
+            (RapooKeyboard,>=9) when r is [0xbd,1,..] && r[7] is 1 or 2 => (r[8],r[7]==2),
+            (EightBitDo,>=15) when r[0]==EnhancedReport(e) && (r[14]&127)>0 &&
+                (e.Pid!=0x6012 || r.Length==34) => (r[14]&127,r[14]>=128),
+            (GameSirStatus,>=37) when r[0]==0x12 && r[1..37].IndexOfAnyExcept((byte)0)>=0 => (r[36],(r[35]&1)!=0),
+            (Flydigi,>=12) when r is [0x5a,0xa5,1,_,_,130,..] && (modern ? r[6]<=1 : r[6] is 1 or 2) &&
+                (r[11]&15)<=5 && r[11]<0x30 => (r[11]>=32?100:(r[11]&15)*20,r[11]>=16),
+            (MediaTek,64) when r[0]==2 && r[8]==128 && r[9]==(e.Pid is 0x0565 or 0x056c ? 128 : 0) &&
+                r[10]==0x21 && r[11]==1 && r[12]>0 && Xor(r[..62])==r[62] => (r[13],null),
+            (Telink,21) when r is [0x51,6,1,0,0x8a,0x24,0x10 or 0x12 or 0x18,0xff,..] &&
+                (r[10]&8)!=0 && r[12]<=2 => (r[11],r[12]!=0),
             _=>null
         };
-        if(value is not {} v || v.level>100) return null;
-        return e.Device(family,v.level,family.StartsWith("Rapoo")?DeviceCategory.Mouse:family.StartsWith("ROG")?DeviceCategory.Gamepad:DeviceCategory.Headset,v.charging?"充电中":"放电中");
+        if (value is not { level: <=100 } v) return null;
+        var device = Reading(e,p,v.level,v.charging,p.Family is Aerox or Flydigi);
+        if (p.Family==CloudCore)
+            return device with {Millivolts=BinaryPrimitives.ReadUInt16LittleEndian(r[11..]),IsApproximate=true};
+        if ((p.Family==Flydigi && r[6]==(modern ? 0 : 1)) || (p.Family==Telink && (r[10]&7)==0))
+            return device with {Connection="USB"};
+        return device;
     }
+
+    static int EnhancedReport(Endpoint e) => e.Pid switch
+    {
+        0x6009=>4, 0x6012=>1, _=>e.Path.Contains("bth",StringComparison.OrdinalIgnoreCase)?1:4
+    };
+
+    internal static byte[]? Query(Endpoint e) => ProtocolMatrix.Lookup(e) is {} p ? p.Family switch
+    {
+        Ultimate3C=>[0x81,0x85,0xc0], McInfo=>[0x4d,1,1,0,0,9,0,0,8],
+        McAudio=>[0x55,0xaa,1,0,1,0,1,11,0], Bragi=>[0,2,9,2,15],
+        CorsairVoid=>[0xc9,0x64], NovaElite=>[1,0xb0], Nova7 or Nova5=>[0,0xb0], Aerox=>[0,0xd2], Rival=>[0,0xaa,1],
+        Slipstream=>[2,(byte)(p.Usb?8:9),2,15], Haste=>[0,0x51], Scope=>[0,0x12,1],
+        Alpha=>[0x50,2], Raikiri=>[0xb0,0x12,4], Flydigi=>[0,0x5a,0xa5,1,2,0],
+        _=>null
+    } : null;
+
     internal static DeviceBatteryInfo? Read(Endpoint e,string family)
     {
-        if(family.StartsWith("Razer") || family=="HyperX Cloud Core")
+        if (Find(e) is not {} p || p.Name!=family) return null;
+        bool active=ProtocolMatrix.Lookup(e)!=null;
+        if (p.Family is Razer or CloudCore or Telink)
         {
-            using var handle=Native.Open(e.Path,0xc0000000);
+            using var handle=Native.Open(e.Path,active ? 0xc0000000u : 0);
             if(handle.IsInvalid) return null;
-            if(family=="HyperX Cloud Core")
+            byte[]? Feature(byte id, byte[]? request)
             {
-                var packet=new byte[64];
-                new byte[]{255,7,0,253,4,12,241,2,1,4,240,12}.CopyTo(packet,0);
-                if(!FeatureReports.Transfer(e.Path,handle,packet,true)) return null;
-                Thread.Sleep(70);
-                Array.Clear(packet); packet[0]=255;
-                if(!FeatureReports.Transfer(e.Path,handle,packet,false) || packet[1]!=18 || packet[9] is not (3 or 5)) return null;
-                int mv=BitConverter.ToUInt16(packet,11);
-                if(mv is <3000 or >4500) return null;
-                return e.Device(family,Math.Clamp((mv-3300)/9,0,100),DeviceCategory.Headset,packet[9]==5?"充电中":"放电中") with {Millivolts=mv,IsApproximate=true};
+                if(request!=null)
+                {
+                    if(!active || request.Length!=e.Feature || !Native.SupportsRequest(e,handle,id,true) ||
+                        !FeatureReports.Transfer(e.Path,handle,request,true)) return null;
+                    Thread.Sleep(p.Family==CloudCore ? 70 : 15);
+                }
+                var packet=new byte[e.Feature];
+                packet[0]=id;
+                return FeatureReports.Transfer(e.Path,handle,packet,false) ? packet : null;
             }
-            int? Query(byte cmd)
+            if (p.Family==Telink)
+                return Feature(0x51,null) is {} r ? Parse(e,family,r) : null;
+            if (p.Family==CloudCore)
             {
-                var p=new byte[91];
-                p[2]=0x3f; p[6]=2; p[7]=7; p[8]=cmd;
-                for(int i=3;i<=87;i++) p[89]^=p[i];
-                if(!FeatureReports.Transfer(e.Path,handle,p,true)) return null;
-                Thread.Sleep(5);
-                Array.Clear(p);
-                return FeatureReports.Transfer(e.Path,handle,p,false) && p[1]==2 && p[7]==7 && p[8]==cmd?p[10]:null;
+                var request=new byte[64];
+                new byte[]{255,7,0,253,4,12,241,2,1,4,240,12}.CopyTo(request,0);
+                return Feature(255,request) is {} packet ? Parse(e,family,packet) : null;
             }
-            return Query(0x80) is int raw?e.Device(family,(raw*100+127)/255,DeviceCategory.Mouse,Query(0x84)==1?"充电中":"已连接"):null;
+            int? ReadPower(byte cmd) => Feature(0,active ? RazerQuery(p.Transaction,cmd) : null) is {} data
+                ? RazerValue(data,p.Transaction,cmd) : null;
+            if (ReadPower(0x80) is not int raw) return null;
+            var reading=Reading(e,p,(raw*100+127)/255,active ? ReadPower(0x84) switch {1=>true,0=>false,_=>null} : null);
+            return active ? reading : reading with { State="只读报告 · 采集时间未知" };
         }
-        byte[]? query=family switch {"SteelSeries Nova Elite"=>[1,0xb0],"Corsair VOID Elite"=>[0xc9,0x64],"HyperX Cloud Alpha 2"=>[0x50,2],"ROG Raikiri II"=>[0xb0,0x12,4],_=>null};
+
+        var query=Query(e);
         using var io=new HidSession(e,query!=null);
-        return Parse(e,family,io.Exchange(query,r=>Parse(e,family,r)!=null));
+        bool modern=false;
+        if(p.Family==Flydigi && active)
+        {
+            var architecture=io.Exchange([0,0x5a,0xa5,7,0,0],r=>r is [0,0x5a,0xa5,7,_,_,..]);
+            modern=architecture[4]==1 && architecture[5]==0;
+        }
+        var reply=io.Exchange(query,r=>Parse(e,family,r,modern)!=null);
+        return Parse(e,family,reply,modern);
     }
 }

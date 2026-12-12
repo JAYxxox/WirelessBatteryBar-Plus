@@ -27,12 +27,9 @@ internal sealed class TrayIconRenderer : IDisposable
     }
     internal void Recreate()
     {
+        tray.Visible=false;
         lastKey=null;
-        if(lastVisible)
-        {
-            tray.Visible=false;
-            tray.Visible=true;
-        }
+        lastVisible=false;
     }
     public void Render(DeviceBatteryInfo[] devices,bool visible)
     {

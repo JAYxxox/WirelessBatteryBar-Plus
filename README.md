@@ -35,9 +35,8 @@
 - **Logitech** · 支持 HID++ 长、短报告，扫描接收器槽位 1–6 与直连地址 FF。优先读取 UnifiedBattery，其次 BatteryStatus、电压估算及旧式寄存器。每次交互超时 280 ms，每个槽位首次超时或 I/O 失败会重开会话重试一次。
 - **MOONDROP GM01 Pro** · 匹配 35D8:0133 的主端点与兼容端点，检查响应头、在线位和电量范围。
 - **蓝牙** · 读取 Windows PnP 电池属性，并查询已连接 BLE 设备的 GATT Battery Service。清理音频端点后缀，通过蓝牙地址和容器标识合并读数。PnP 显示的是 Windows 最近报告的值。
-- **标准 HID 与手柄** · 读取 Battery Strength 和 Battery System 描述符。XInput 档位、DualSense、DualShock 4 和 Switch Pro 的分档电量显示为估算值。
-- **厂商 HID** · 按型号和端点匹配 Razer DeathAdder V2 Pro、SteelSeries Nova Elite、Corsair VOID Elite、HyperX Cloud Alpha 2 / Cloud Core、ASUS ROG Raikiri II 和 Rapoo VT9 Pro。协议参考 [HaloBattery 设备记录](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md) 与 [Razer 电量报告](https://github.com/xzeldon/razer-battery-report)。这些扩展型号仍需对应实机复核。
-- **AULA / Compx 2.4G** · 支持狼蛛 F108（3554:FA09）的 20 字节查询，以及匹配的 3554 / 25A7 接收器的 17 字节查询。17 字节协议已通过模拟帧测试，仍需对应硬件复核。
+- **标准 HID 与手柄** · 读取 HID 电量用法、Windows.Gaming.Input 电池报告和 XInput 档位。厂商协议包括 GameSir、8BitDo、飞智和 ROG。无法唯一匹配时保留多个来源。
+- **厂商 HID** · 内置[协议矩阵及验证范围](PROTOCOLS.md)，区分主动电量查询与仅监听。覆盖罗技、AULA / Compx、VXE、MCHOSE、Razer、SteelSeries、Corsair、HyperX、Rapoo 等系列的特定硬件 ID。仅监听的设备需要固件或其他软件产生对应报告。
 - **其他接收器** · 根据产品信息和同容器的 HID 集合识别。界面显示“协议待适配”。设置可隐藏这类条目。ASUS AURA 0B05:1939 已排除。
 
 2.4G 接收器在线但暂时读不到电量时，显示“休眠中 · 上次读数”，展开详情可查看原采样时间。最近读数保存在 `%AppData%\WirelessBatteryBar\cache.json`，扫描确认接收器拔出后清除。仅采样时间变化时只更新内存，重启后休眠设备的时间以最近一次写盘为准。若用户目录禁止写入，将尝试使用 EXE 同目录的 `cache.json` 并在诊断中提示。分发时只复制 EXE。首次扫描尚无有效历史值时仍显示 **—**。打开详情时如有休眠或未知电量，或距上次扫描已超过 5 秒，会自动刷新。HID++ 读数到达后立即预览，实际耗时取决于硬件响应和重试。
@@ -62,7 +61,7 @@
 ]
 ```
 
-四个标识字段使用十进制整数，必须同时匹配。仅在掌握该端点已验证的协议后启用。Command 和 Prefix 使用十六进制字节，可用空格、连字符或冒号分隔，也支持 0x 前缀。空 Command 表示只监听输入报告。Prefix 是必填响应前缀；Offset 是包含报告 ID 在内的零基字节偏移。解析器仅接受 0–100 的百分比。内置 MOONDROP 解析器还会判断耳机在线位，无需为它添加规则。
+四个标识字段使用十进制整数，必须同时匹配。仅在掌握该端点已验证的协议后启用。Command 必须为空，包含非空命令的旧规则不会执行。Prefix 使用十六进制字节，可用空格、连字符或冒号分隔，也支持 0x 前缀。仅监听输入报告。Prefix 是必填响应前缀；Offset 是包含报告 ID 在内的零基字节偏移。解析器仅接受 0–100 的百分比。内置 MOONDROP 解析器还会判断耳机在线位，无需为它添加规则。
 
 ## 构建、测试与探测
 

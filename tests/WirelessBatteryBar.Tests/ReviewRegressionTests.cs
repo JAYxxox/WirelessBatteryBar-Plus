@@ -18,7 +18,8 @@ public class ReviewRegressionTests
     public void RuleAcceptsByteFormats(string hex)
     {
         var rule=Rule with { Command=hex, Prefix=hex };
-        Assert.True(rule.Matches(Endpoint));
+        Assert.False(rule.Matches(Endpoint));
+        Assert.True((rule with { Command="" }).Matches(Endpoint));
         Assert.Equal(33,rule.Parse([17,10,33]));
     }
     [Theory]
@@ -227,7 +228,7 @@ public class ReviewRegressionTests
     [Fact]
     public void LogitechDirectUsbUsesFF43AndSingleSlot255()
     {
-        var wired=new Endpoint("hid#c09a","wired-group","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0302,20,20,0);
+        var wired=new Endpoint("hid#c09a&mi_02","wired-group","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0302,20,20,0);
         Assert.True(LogitechHidppProvider.Matches(wired));
         var queried=new List<byte>();
         var devices=LogitechHidppProvider.ReadSlots(wired,(frame,accept)=>
@@ -332,18 +333,18 @@ public class ReviewRegressionTests
     [Fact]
     public void LogitechDirectUsbRejectsUnverifiedFF43UsageAndLength()
     {
-        Assert.True(LogitechHidppProvider.Matches(new Endpoint("p1","g1","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0302,20,20,0)));
-        Assert.True(LogitechHidppProvider.Matches(new Endpoint("p2","g2","G PRO X",0x046d,0xc094,0xff43,0x0202,20,20,0)));
+        Assert.True(LogitechHidppProvider.Matches(new Endpoint("mi_02","g1","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0302,20,20,0)));
+        Assert.True(LogitechHidppProvider.Matches(new Endpoint("mi_02","g2","G PRO X",0x046d,0xc094,0xff43,0x0202,20,20,0)));
         Assert.False(LogitechHidppProvider.Matches(new Endpoint("p3","g3","Unknown",0x046d,0xeeee,0xff43,0xdead,20,20,0)));
         Assert.False(LogitechHidppProvider.Matches(new Endpoint("p4","g4","Unknown",0x046d,0xeeee,0xff43,0xdead,7,7,0)));
-        Assert.False(LogitechHidppProvider.Matches(new Endpoint("p5","g5","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0301,7,7,0)));
+        Assert.False(LogitechHidppProvider.Matches(new Endpoint("mi_02","g5","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0301,7,7,0)));
         Assert.False(LogitechHidppProvider.Matches(new Endpoint("p6","g6","Other Vendor",0x1234,0xc09a,0xff43,0x0302,20,20,0)));
     }
 
     [Fact]
     public void LogitechDirectUsbHidpp10FallbackUsesUsbConnection()
     {
-        var wired=new Endpoint("hid#c09a","wired-group","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0302,20,20,0);
+        var wired=new Endpoint("hid#c09a&mi_02","wired-group","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0302,20,20,0);
         var devices=LogitechHidppProvider.ReadSlots(wired,(frame,accept)=>
         {
             byte[] reply=frame switch
@@ -400,7 +401,7 @@ public class ReviewRegressionTests
         using var temp=new TemporaryFolder();
         var cache=new ReceiverCache(Path.Combine(temp.Path,"cache.json"));
         var recvEp=new Endpoint("hid#c543","a","USB Receiver",0x046d,0xc543,0xff00,2,20,20,0);
-        var usbEp=new Endpoint("hid#c09a","u","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0302,20,20,0);
+        var usbEp=new Endpoint("hid#c09a&mi_02","u","PRO 2 MOUSE",0x046d,0xc09a,0xff43,0x0302,20,20,0);
         var wireless=new DeviceBatteryInfo("a/1","PRO 2 LIGHTSPEED",DeviceCategory.Mouse,"2.4G","HID++ 2.0 / 1004",11,"046D:C543","放电中");
         var wired=new DeviceBatteryInfo("u/255","PRO 2 LIGHTSPEED",DeviceCategory.Mouse,"USB","HID++ 2.0 / 1004",99,"046D:C09A","充电中");
 

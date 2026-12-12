@@ -39,7 +39,7 @@ WirelessBatteryBar/
 │   │   │   ├── LogitechHidppProvider.cs         # Logitech HID++ 2.0 (0x1004/0x1000/0x1001/0x0005/0x0003) & 1.0 fallback
 │   │   │   ├── MoondropHeadsetProvider.cs       # Moondrop GM01 Pro (35D8:0133) 0x4B 0x80 0x27 0x00 protocol
 │   │   │   ├── StandardHidBatteryProvider.cs    # Generic HID Usage Page 0x06/0x20 & 0x84/0x85 Battery Strength
-│   │   │   ├── GamepadBatteryProvider.cs        # XInput 2.4G + DualSense/DS4 + Switch Pro HID
+│   │   │   ├── GamepadBatteryProvider.cs        # WGI + XInput 2.4G + DualSense/DS4 + Switch Pro HID
 │   │   │   ├── VendorHidProviders.cs            # Razer (1532), SteelSeries (1038), Corsair (1B1C), HyperX (0951/03F0), ASUS ROG (0B05), Rapoo (24AE)
 │   │   │   ├── CustomRuleProtocolProvider.cs    # User-extensible JSON rules (%AppData%\WirelessBatteryBar\protocols.json)
 │   │   │   └── Generic24GDiscoveryProvider.cs   # Safe discovery of connected 2.4G receivers without public battery protocol (e.g., Compx 3554:FA09)
@@ -119,7 +119,7 @@ The following devices are physically connected on the host machine and MUST be a
      - HyperX (`VID 0x0951`, `VID 0x03F0`) wireless headsets
      - ASUS ROG (`VID 0x0B05`) wireless mouse/headset receivers (exclude `PID 0x1939` motherboard AURA LED Controller!)
      - Rapoo (`VID 0x24AE`) 2.4G mice/keyboards
-   - **Custom Rule Engine (`%AppData%\WirelessBatteryBar\protocols.json`)**: Allows adding new 2.4G HID battery queries purely via JSON config without recompiling.
+   - **Custom Rule Engine (`%AppData%\WirelessBatteryBar\protocols.json`)**: Passive input reports only. Nonempty commands are rejected. See [protocol matrix](PROTOCOLS.md) for built-in read queries and hardware evidence.
 
 ---
 

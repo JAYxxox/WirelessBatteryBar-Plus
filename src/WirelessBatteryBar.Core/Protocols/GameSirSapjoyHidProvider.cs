@@ -5,16 +5,13 @@ public static class GameSirSapjoyHidProvider
     internal const string Protocol = "GameSir 2.4G (SAPJoy)";
     static readonly byte[] QueryFrame = [0x07, 0x03, 0x0a, 0x01, .. new byte[28]];
 
-    internal static bool Matches(Endpoint e) =>
-        e.Vid == 0x3537 && e.Pid == 0x103e &&
-        e.Page == 0xffa0 && e.Usage == 0x0001 &&
-        e.Input == 64 && e.Output == 32;
+    internal static bool Matches(Endpoint e) => ProtocolMatrix.Lookup(e)?.Family == Family.Sapjoy;
 
     internal static byte[] BuildQuery() => (byte[])QueryFrame.Clone();
 
     public static (int? percent, string state)? Parse(byte[] report)
     {
-        if (report.Length < 15 || report[0] != 0x06 || report[1] < 14 || report[2] != 0x0a || report[3] != 0x01)
+        if (report.Length != 64 || report[0] != 0x06 || report[1] is < 14 or > 63 || report[2] != 0x0a || report[3] != 0x01)
             return null;
         // When the dongle has no paired/active controller, identity bytes and battery are all zero.
         bool hasIdentity = false;
@@ -38,9 +35,12 @@ public static class GameSirSapjoyHidProvider
 
     internal static DeviceBatteryInfo? Read(Endpoint e)
     {
-        if (!Matches(e)) return null;
-        using var io = new HidSession(e, true);
-        var reply = io.Exchange(QueryFrame, r => r.Length >= 15 && r[0] == 0x06 && r[1] >= 14 && r[2] == 0x0a && r[3] == 0x01, 450);
-        return Parse(reply) is { } parsed ? Describe(e, parsed.percent, parsed.state) : null;
+        bool active=Matches(e);
+        if (!active && ProtocolMatrix.Listener(e)?.Family!=Family.Sapjoy) return null;
+        using var io = new HidSession(e, active);
+        var reply = io.Exchange(active ? QueryFrame : null, r => Parse(r).HasValue, 450);
+        var parsed=Parse(reply)!.Value;
+        var result=Describe(e,parsed.percent,parsed.state);
+        return active ? result : result with {Connection="USB",Protocol="GameSir SAPJoy (USB)"};
     }
 }

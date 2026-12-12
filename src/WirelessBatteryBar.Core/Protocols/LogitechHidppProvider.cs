@@ -22,12 +22,11 @@ public static class LogitechHidppProvider
         if (feature is not (0x1004 or 0x1000) || r[4]>100) return null;
         return (r[4],r[6] switch {1 or 2 or 4=>"充电中",3=>"已充满",0=>"放电中",_=>"状态未知"},null);
     }
-    internal static bool Matches(Endpoint e) => e.Vid == 0x046d &&
-        ((e.Page == 0xff00 && (e.Usage, e.Input, e.Output) is (2, 20, 20) or (1, 7, 7)) ||
-         (e.Page == 0xff43 && (e.Usage, e.Input, e.Output) is (0x0202 or 0x0302, 20, 20)));
+    internal static bool Matches(Endpoint e) => ProtocolMatrix.Lookup(e)?.Family == Family.Hidpp;
 
     internal static List<DeviceBatteryInfo> Read(Endpoint e, IProgress<DeviceBatteryInfo>? progress, CancellationToken token)
     {
+        if (!Matches(e)) return [];
         HidSession? session = null;
         try
         {

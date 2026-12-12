@@ -33,6 +33,7 @@ public sealed class BatteryMonitorService
     {
         var unique=devices.GroupBy(d=>d.Id,StringComparer.OrdinalIgnoreCase)
             .Select(g=>g.OrderByDescending(d=>d.BatteryPercent.HasValue).ThenByDescending(d=>d.Protocol.StartsWith("BLE")).First()).ToList();
+        GamepadBatteryProvider.Deduplicate(unique);
         // A PnP child may only have a container GUID, while GATT supplies an address.
         foreach(var group in unique.Where(d=>d.Connection=="蓝牙").GroupBy(d=>BluetoothBatteryProvider.Clean(d.Name),StringComparer.OrdinalIgnoreCase).ToArray())
         {
@@ -91,13 +92,15 @@ public sealed class BatteryMonitorService
                 foreach(var d in await read())
                 {
                     devices.Add(d);
-                    diagnostics.Add(new(d.Name,d.Hardware,"",0,0,0,d.Protocol,d.BatteryPercent+"%",null));
+                    diagnostics.Add(new(d.Name,d.Hardware,"",0,0,0,d.Protocol,d.BatteryPercent is int pct ? pct+"%" : "系统未返回有效电量",null));
                 }
             }
             catch(Exception ex){ diagnostics.Add(new(provider,"","",0,0,0,provider,ex.Message,null)); }
         }
         var other=Task.WhenAll(Worker("PnP",()=>Other("Bluetooth PnP",()=>Task.FromResult(BluetoothBatteryProvider.Pnp()))),
-            Worker("GATT",()=>Other("BLE GATT",BluetoothBatteryProvider.Gatt)),Worker("XInput",()=>Other("XInput",()=>Task.FromResult(GamepadBatteryProvider.XInput()))));
+            Worker("GATT",()=>Other("BLE GATT",BluetoothBatteryProvider.Gatt)),
+            Worker("WGI",()=>Other("WGI",()=>Task.FromResult(GamepadBatteryProvider.WindowsControllers()))),
+            Worker("XInput",()=>Other("XInput",()=>Task.FromResult(GamepadBatteryProvider.XInput()))));
         Endpoint[]? present=null;
         async Task ScanHid()
         {
@@ -120,9 +123,14 @@ public sealed class BatteryMonitorService
                     try
                     {
                         DeviceBatteryInfo? d=null;
+                        if ((e.Vid == 0x2dc8 && e.Pid is 0x310b or 0x2069 || e.Path.Contains("&ig_",StringComparison.OrdinalIgnoreCase)) && e.Page==1 && e.Usage==5) {status="由系统手柄接口管理";continue;}
                         if(e.Hardware=="0B05:1939") {status="已排除 AURA";continue;}
                         var rule=rules.FirstOrDefault(r=>r!=null && r.Matches(e));
                         if(rule!=null){provider="自定义 HID";d=rule.Read(e);}
+                        else if(rules.Select(r=>r?.BlockedReason(e)).FirstOrDefault(reason=>reason!=null) is string ruleWarning)
+                        {
+                            diagnostics.Add(new(e.Product,e.Hardware,$"{e.Page:X4}:{e.Usage:X4}",e.Input,e.Output,e.Feature,"自定义 HID",ruleWarning,e));
+                        }
                         if(d==null && LogitechHidppProvider.Matches(e))
                         {
                             provider="HID++";supported=true;
@@ -132,17 +140,19 @@ public sealed class BatteryMonitorService
                             found.AddRange(slotReadings.Where(slot=>found.All(existing=>existing.Id!=slot.Id)));
                             status=found.Count==0?"接收器已连接，子设备未返回电量":string.Join(", ",found.Select(x=>x.Name+" "+x.BatteryPercent+"%"));
                         }
-                        else if(d==null && e.Hardware=="35D8:0133" && (e.Page,e.Usage) is (12,1) or (0xff02,2) && e.Input is 64 or 65 && e.Output is 64 or 65)
+                        else if(d==null && ProtocolMatrix.Lookup(e)?.Family == Family.Moon)
                         {
                             provider="MOONDROP";supported=true;
                             if(found.Count==0) d=MoondropHeadsetProvider.Read(e);
                         }
+                        else if(d==null && ProtocolMatrix.Lookup(e)?.Family == Family.AresonInput)
+                        {status="与 FF02 电量查询配对";continue;}
                         else if(d==null && CompxAulaHidProvider.Matches(e))
                         {
                             provider=CompxAulaHidProvider.Protocol;
                             d=CompxAulaHidProvider.Read(e,group);
                         }
-                        else if(d==null && GameSirSapjoyHidProvider.Matches(e))
+                        else if(d==null && (GameSirSapjoyHidProvider.Matches(e) || ProtocolMatrix.Listener(e)?.Family==Family.Sapjoy))
                         {
                             provider=GameSirSapjoyHidProvider.Protocol;supported=true;
                             d=GameSirSapjoyHidProvider.Read(e);
@@ -162,8 +172,8 @@ public sealed class BatteryMonitorService
                     finally {diagnostics.Add(new(e.Product,e.Hardware,$"{e.Page:X4}:{e.Usage:X4}",e.Input,e.Output,e.Feature,provider,status,e));}
                 }
                 // The receiver itself remains present even when every wireless child is asleep.
-                if(found.Count==0 && group.FirstOrDefault(e=>e.Hardware=="046D:C543" && e.Page==0xff00 && e.Usage==2) is {} lightspeed)
-                    found.Add(lightspeed.Device("HID++ 接收器",null,DeviceCategory.Generic,"子设备未返回电量") with {Name="Logitech LIGHTSPEED 接收器"});
+                if(found.Count==0 && group.FirstOrDefault(e=>LogitechHidppProvider.Matches(e) && e.Page==0xff00 && e.Usage==2) is {} lightspeed)
+                    found.Add(lightspeed.Device("HID++ 接收器",null,DeviceCategory.Generic,"子设备未返回电量") with {Name=lightspeed.Hardware=="046D:C543"?"Logitech LIGHTSPEED 接收器":"Logitech HID++ 接收器"});
                 if(found.Count==0 && group.FirstOrDefault(CompxAulaHidProvider.Matches) is {} compx)
                     found.Add(CompxAulaHidProvider.Describe(compx,group,null,"子设备未返回电量"));
                 if(found.Count==0 && group.FirstOrDefault(GameSirSapjoyHidProvider.Matches) is {} gamesir)

@@ -4,14 +4,10 @@ internal static class CompxAulaHidProvider
 {
     internal const string Protocol = "AULA / Compx 2.4G";
 
-    internal static bool Matches(Endpoint e) => e.Page == 0xff02 && e switch
-    {
-        { Vid: 0x3554, Usage: 2, Input: 20, Output: 20 } => true,
-        { Vid: 0x3554 or 0x25a7, Input: 17 } => e.Output == 17 || e.Feature == 17,
-        _ => false
-    };
+    internal static bool Matches(Endpoint e) =>
+        ProtocolMatrix.Lookup(e)?.Family is Family.Aula or Family.MHub or Family.Compx or Family.Areson;
 
-    internal static byte[] Request(int size)
+    internal static byte[] Request(int size, bool mhub = false)
     {
         var frame = new byte[size];
         (frame[0], frame[1]) = size switch
@@ -20,6 +16,7 @@ internal static class CompxAulaHidProvider
             17 => ((byte)0x08, (byte)0x04),
             _ => throw new ArgumentOutOfRangeException(nameof(size))
         };
+        if (mhub && size == 20) frame[2] = 1;
         frame[^1] = Checksum(frame, size);
         return frame;
     }
@@ -56,18 +53,42 @@ internal static class CompxAulaHidProvider
                 DeviceCategory.Mouse => "2.4G 无线鼠标",
                 _ => "2.4G 无线接收器"
             };
-        return e.Device(Protocol, level, category, state) with { Name = name };
+        var device=e.Device(Protocol,level,category,state) with { Name=name };
+        if (ProtocolMatrix.Lookup(e) is not {} profile || profile.Family==Family.Aula) return device;
+        return device with { Category = profile.Category, Protocol = profile.Name + " / Compx",
+            Name = name.StartsWith("2.4G 无线") ? profile.Name : name,
+            Connection = profile.Usb ? "USB" : "2.4G", IsApproximate = profile.Family==Family.Areson };
     }
 
-    internal static DeviceBatteryInfo Read(Endpoint e, IEnumerable<Endpoint> group)
+    internal static Endpoint? ReplyPort(Endpoint e, IEnumerable<Endpoint> group)
     {
-        using var io = new HidSession(e, true);
-        var request = Request(e.Input);
-        bool feature = e.Output != e.Input;
-        if (feature && !FeatureReports.Transfer(e.Path, io.Handle, request, true))
-            throw new IOException("无法发送 Compx 电量查询");
-        var reply = io.Exchange(feature ? null : request, r => Parse(r, e.Input).HasValue);
-        var reading = Parse(reply, e.Input)!.Value;
-        return Describe(e, group, reading.Level, reading.State);
+        if (!Matches(e)) return null;
+        if (ProtocolMatrix.Lookup(e)?.Family != Family.Areson) return e;
+        var candidates = group.Where(other => other.Group == e.Group && other.Hardware == e.Hardware &&
+            ProtocolMatrix.Lookup(other)?.Family == Family.AresonInput).Take(2).ToArray();
+        return candidates.Length == 1 ? candidates[0] : null;
+    }
+
+    internal static DeviceBatteryInfo? Read(Endpoint e, IEnumerable<Endpoint> group)
+    {
+        if (ReplyPort(e,group) is not {} input) return null;
+        var profile = ProtocolMatrix.Lookup(e)!;
+        bool split = profile.Family == Family.Areson;
+        using var io = new HidSession(input,!split);
+        var request = Request(input.Input,profile.Family == Family.MHub);
+        if (split)
+        {
+            using var writer = new HidSession(e,true);
+            if (!Native.SupportsRequest(e,writer.Handle,request[0],true) ||
+                !FeatureReports.Transfer(e.Path,writer.Handle,request,true)) return null;
+        }
+        var reply = io.Exchange(split ? null : request, r =>
+            r.Length == input.Input && Parse(r,input.Input).HasValue &&
+            (!split || r is [9,4,0,0,0,2,<=10,..]) &&
+            (profile.Family != Family.Compx || (r[2]==0 && r[6]<=100)));
+        var reading = Parse(reply,input.Input)!.Value;
+        // Native CompX devices report percent directly. Only Areson uses ten steps.
+        int level = profile.Family == Family.Compx ? reply[6] : reading.Level;
+        return Describe(e,group,level,reading.State);
     }
 }
