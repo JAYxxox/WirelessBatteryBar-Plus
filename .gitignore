@@ -1,0 +1,17 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+*.log
+TestResults/
+publish/
+artifacts/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
