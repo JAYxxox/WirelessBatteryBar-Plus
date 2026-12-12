@@ -5,7 +5,7 @@
 
 ### Environment & Toolchain (Verified on Host)
 - **OS**: Windows 10 Pro x64 (Build 19045)
-- **.NET 8 SDK**: `C:\Users\shenx\.dotnet\dotnet.exe` (`8.0.428`)
+- **.NET 8 SDK**: `%USERPROFILE%\.dotnet\dotnet.exe` (`8.0.428`) or system `dotnet`
 - **Target Framework**:
   - Core library: `net8.0-windows10.0.19041.0`
   - WPF App: `net8.0-windows10.0.19041.0` (`UseWPF=true`, `UseWindowsForms=true` for `NotifyIcon` companion tray support)
@@ -167,8 +167,8 @@ The following devices are physically connected on the host machine and MUST be a
 ---
 
 ## 5. Engineering & Verification Gates
-1. **Clean Build**: `C:\Users\shenx\.dotnet\dotnet.exe build WirelessBatteryBar.sln -c Release` succeeds with **0 errors** and clean warnings.
-2. **Unit Tests**: `C:\Users\shenx\.dotnet\dotnet.exe test WirelessBatteryBar.sln` passes 100% of protocol parser, deduplication, custom rule engine, and monitor service tests.
+1. **Clean Build**: `dotnet build WirelessBatteryBar.sln -c Release` succeeds with **0 errors** and clean warnings.
+2. **Unit Tests**: `dotnet test WirelessBatteryBar.sln` passes 100% of protocol parser, deduplication, custom rule engine, and monitor service tests.
 3. **Live Host Verification**: Add a headless CLI probe flag (`--probe-once`) to `WirelessBatteryBar.App` (or a console dump mode) so we can verify real hardware readouts directly on this machine (`PRO 2 LIGHTSPEED`, `MOONDROP GM01 Pro`, `Redmi Buds 6 青春版`, `Compx 3554:FA09`) and also launch the live WPF taskbar UI to verify zero crashes/leaks!
 4. **Security & Resource Safety**:
    - No admin privilege required.

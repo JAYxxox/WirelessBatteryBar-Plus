@@ -69,7 +69,8 @@
 需要 Windows 10 2004 或更新版本，以及 .NET 8 SDK。首次还原需要访问 NuGet。
 
 ```powershell
-$sdk = 'C:\Users\shenx\.dotnet\dotnet.exe'
+$sdk = Join-Path $HOME '.dotnet\dotnet.exe'
+if (!(Test-Path $sdk)) { $sdk = 'dotnet' }
 & $sdk build WirelessBatteryBar.sln -c Release
 & $sdk test WirelessBatteryBar.sln -c Release
 $app = '.\src\WirelessBatteryBar.App\bin\Release\net8.0-windows10.0.19041.0\WirelessBatteryBar.App.exe'
