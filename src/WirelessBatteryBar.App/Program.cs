@@ -12,6 +12,13 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        int preview=Array.IndexOf(args,"--render-previews");
+        if(preview>=0)
+        {
+            if(preview+1>=args.Length)return 2;
+            PreviewRenderer.Save(args[preview+1]);
+            return 0;
+        }
         if(args.Contains("--probe-once"))
         {
             AttachConsole(uint.MaxValue);

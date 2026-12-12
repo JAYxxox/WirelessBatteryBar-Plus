@@ -22,6 +22,11 @@
 | Rings | 每个设备一枚电量环，中央为类别图标，充电时带闪电 |
 | RingPercent | 紧凑电量环与百分比 |
 | Bars | 类别图标与竖向电量条 |
+| NestedRings | 多环嵌套，由外向内对应前 4 台设备，悬停查看名称和电量，多余设备显示为 +N |
+
+在「设置 → 外观与提醒」选择经典极简深色或星环仪表盘，两套界面共享设备别名和显示选择。点击详情卡片的「设备显示管理」或「管理」，也可右键托盘图标进入管理页。关闭某台设备的「显示」后，任务栏、托盘和详情列表同步隐藏它，管理页仍可随时恢复。低电量提醒独立于显示选择。多环嵌套建议保留 3~4 台，其他模式沿用设备数上限。
+
+设置优先写入 `%AppData%\WirelessBatteryBar\settings.json`。若无法写入，尝试保存到程序目录的 `settings.json`。
 
 设置中可调整间距、设备数、轮询间隔和提醒阈值。关闭任务栏小组件可进入仅托盘模式。关闭详情、设置或诊断窗口后程序继续常驻。点击详情卡片底部的「退出」，或右键任务栏小组件、托盘图标选择「退出」即可结束程序。
 
@@ -70,7 +75,10 @@ $sdk = 'C:\Users\shenx\.dotnet\dotnet.exe'
 $app = '.\src\WirelessBatteryBar.App\bin\Release\net8.0-windows10.0.19041.0\WirelessBatteryBar.App.exe'
 & $app --probe-once | ConvertFrom-Json | Format-Table Name, Hardware, BatteryPercent, Protocol
 & $app --probe-once --diagnostics | Set-Content -Encoding utf8 diagnostics.json
+& $app --render-previews .\dist\previews | Out-Null
 & $app
 ```
+
+`--render-previews <目录>` 使用四台示例设备和真实 WPF 控件生成 192 DPI 的两套详情、模拟任务栏、并排对比和设备管理 PNG。此命令不扫描硬件，不修改设置，也不启动常驻程序。
 
 `--probe-once` 输出 UTF-8 JSON 并退出，包含真实读数、协议来源与采样时间。附加 `--diagnostics` 可检查各端点的报告长度、匹配结果和超时。测试项目通过 MSBuild 使用 dotnet 宿主运行 xUnit v3，适用于限制父进程访问或命名管道的主机。

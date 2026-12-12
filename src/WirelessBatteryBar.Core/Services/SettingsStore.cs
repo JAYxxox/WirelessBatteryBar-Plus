@@ -6,6 +6,22 @@ namespace WirelessBatteryBar.Core;
 public sealed class AppSettings
 {
     public DisplayMode Mode { get; set; }
+    public FrontendStyle UiTheme { get; set; }
+    HashSet<string> hidden = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> HiddenDevices
+    {
+        get => hidden;
+        set => hidden = new(value ?? [], StringComparer.OrdinalIgnoreCase);
+    }
+
+    public DeviceBatteryInfo[] Visible(IEnumerable<DeviceBatteryInfo> all) =>
+        all.Where(d => !HiddenDevices.Contains(d.Id) && (Unknown || d.Protocol != "2.4G 接收器")).ToArray();
+
+    public void CycleMode() => Mode = (DisplayMode)(((int)Mode + 1) % Enum.GetValues<DisplayMode>().Length);
+
+    public const int RingLimit = 4;
+    public int Overflow(int count) => Math.Max(0, count - (Mode == DisplayMode.NestedRings ? RingLimit : Maximum));
+    public bool EmphasizeHint(int count) => Mode == DisplayMode.NestedRings && count is < 3 or > RingLimit;
     public bool Widget { get; set; } = true;
     public bool Tray { get; set; } = true;
     public int Offset { get; set; } = 6;
@@ -21,21 +37,42 @@ public static class SettingsStore
     public static string DirectoryPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WirelessBatteryBar");
     static string FilePath => Path.Combine(DirectoryPath, "settings.json");
     static bool StorageError(Exception ex) => ex is IOException or UnauthorizedAccessException or System.Security.SecurityException;
-    public static AppSettings Load()
+    static string FallbackPath => Path.Combine(AppContext.BaseDirectory,"settings.json");
+    public static AppSettings Load() => Load(FilePath,FallbackPath);
+
+    internal static AppSettings Load(string primary,string fallback)
     {
-        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new(); }
-        catch (Exception ex) when (StorageError(ex)) { return new(); }
-        catch (JsonException) { return new(); }
-    }
-    public static void Save(AppSettings settings)
-    {
-        try
+        static DateTime Modified(string file)
         {
-            Directory.CreateDirectory(DirectoryPath);
-            File.WriteAllText(FilePath + ".tmp", JsonSerializer.Serialize(settings));
-            File.Move(FilePath + ".tmp", FilePath, true);
+            try { return File.GetLastWriteTimeUtc(file); }
+            catch(Exception ex) when(StorageError(ex)) { return DateTime.MinValue; }
         }
-        catch(Exception ex) when(StorageError(ex)) { System.Diagnostics.Trace.TraceWarning(ex.Message); }
+        foreach(string path in new[]{primary,fallback}.OrderByDescending(Modified))
+        {
+            try
+            {
+                if(File.Exists(path) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) is {} settings)
+                    return settings;
+            }
+            catch(Exception ex) when(StorageError(ex) || ex is JsonException) { System.Diagnostics.Trace.TraceWarning(ex.Message); }
+        }
+        return new();
+    }
+
+    public static void Save(AppSettings settings) => Save(settings,FilePath,FallbackPath);
+    internal static void Save(AppSettings settings,string primary,string fallback)
+    {
+        foreach(string path in new[]{primary,fallback})
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path+".tmp",JsonSerializer.Serialize(settings));
+                File.Move(path+".tmp",path,true);
+                return;
+            }
+            catch(Exception ex) when(StorageError(ex)) { System.Diagnostics.Trace.TraceWarning(ex.Message); }
+        }
     }
     const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
     internal static string? StartupCommand(string directory, string? processPath = null)

@@ -14,5 +14,27 @@
     <Trigger Property="IsPressed" Value="True"><Setter TargetName="box" Property="Background" Value="#30665A"/></Trigger></ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
- <Style TargetType="CheckBox"><Setter Property="Foreground" Value="#D9DEE4"/><Setter Property="Margin" Value="4,6"/></Style>
+ <Style TargetType="CheckBox">
+  <Setter Property="Foreground" Value="#D9DEE4"/>
+  <Setter Property="Margin" Value="5,6"/>
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="VerticalAlignment" Value="Center"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+   <StackPanel Orientation="Horizontal" Background="Transparent">
+    <Border x:Name="track" CornerRadius="8" Width="28" Height="16" Margin="0,0,6,0" Background="#525D70">
+     <Ellipse x:Name="thumb" Width="10" Height="10" Fill="#E3ECF6" Margin="3" HorizontalAlignment="Left"/>
+    </Border>
+    <ContentPresenter VerticalAlignment="Center"/>
+   </StackPanel>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsChecked" Value="True">
+     <Setter TargetName="track" Property="Background" Value="#5BDFC1"/>
+     <Setter TargetName="thumb" Property="Fill" Value="#0D3736"/>
+     <Setter TargetName="thumb" Property="HorizontalAlignment" Value="Right"/>
+    </Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="Opacity" Value=".8"/></Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Foreground" Value="White"/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
 </ResourceDictionary>

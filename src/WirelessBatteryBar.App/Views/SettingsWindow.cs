@@ -1,42 +1,165 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using WirelessBatteryBar.Core;
+
 namespace WirelessBatteryBar.App;
+
 internal sealed class SettingsWindow : Window
 {
-    readonly StackPanel rows=new(){Margin=new Thickness(20)};
+    readonly App app;
+    readonly StackPanel rows=new(), manager=new();
+    readonly Border page=new();
+    readonly Button manage, general;
+    readonly ComboBox mode=new();
+    readonly CheckBox widget,tray,unknown,alerts,startup;
+    readonly Border hint=new();
+
     public SettingsWindow(App app)
     {
-        Title="WirelessBatteryBar · 设置";Width=420;SizeToContent=SizeToContent.Height;WindowStartupLocation=WindowStartupLocation.CenterScreen;Background=Theme.Brush("#181A20");
+        this.app=app;
+        Title="WirelessBatteryBar · 设置";
+        Width=498;
+        SizeToContent=SizeToContent.Height;
+        MaxHeight=SystemParameters.WorkArea.Height;
+        WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        Background=Theme.Brush("#181A20");
         var s=app.Options;
-        rows.Children.Add(Theme.Label("任务栏与提醒",22));
-        Select("显示样式",Enum.GetValues<DisplayMode>(),s.Mode,v=>s.Mode=v);
-        Check("显示任务栏小组件",s.Widget,v=>{s.Widget=v;if(!v)s.Tray=true;});
-        Check("显示系统托盘图标",s.Tray,v=>{s.Tray=v;if(!v)s.Widget=true;});
-        Select("最多显示设备数",new[]{1,2,3,4,5,6,7,8},s.Maximum,v=>s.Maximum=v);
-        var offset=Theme.Label($"通知区域间距  {s.Offset} px");rows.Children.Add(offset);
-        var slider=new Slider{Minimum=-100,Maximum=200,Value=s.Offset,TickFrequency=1,IsSnapToTickEnabled=true,Margin=new Thickness(4,5,4,10)};rows.Children.Add(slider);
-        var saveOffset=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(350)};
-        void Flush(){if(!saveOffset.IsEnabled)return;saveOffset.Stop();SettingsStore.Save(s);}
-        saveOffset.Tick+=(_,_)=>Flush();Closed+=(_,_)=>Flush();
-        slider.ValueChanged+=(_,_)=>{s.Offset=(int)slider.Value;offset.Text=$"通知区域间距  {s.Offset} px";app.PreviewOffset();saveOffset.Stop();saveOffset.Start();};
-        Select("轮询间隔（秒）",new[]{15,30,60,120},s.Interval,v=>s.Interval=v);
-        Select("低电量阈值（%）",new[]{15,20,25},s.Threshold,v=>s.Threshold=v);
-        Check("低电量提醒",s.Alerts,v=>s.Alerts=v);Check("显示协议待适配的接收器",s.Unknown,v=>s.Unknown=v);
-        Check("开机自启",SettingsStore.Startup,v=>SettingsStore.Startup=v);Content=rows;
-        void Check(string name,bool value,Action<bool> set)
+        var body=new StackPanel{Margin=new Thickness(20)};
+        var nav=Theme.Row();
+        manage=Theme.Button("设备显示管理",()=>ShowPage(true));
+        general=Theme.Button("外观与提醒",()=>ShowPage(false));
+        nav.Children.Add(manage);
+        nav.Children.Add(general);
+        body.Children.Add(nav);
+        body.Children.Add(page);
+        Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        rows.Children.Add(Theme.Heading("外观与提醒",20));
+        Select("界面方案",new[]{"经典极简深色","星环仪表盘"},(int)s.UiTheme,i=>s.UiTheme=(FrontendStyle)i);
+        Select("任务栏样式",Enum.GetValues<DisplayMode>().Select(Theme.ModeName).ToArray(),(int)s.Mode,i=>s.Mode=(DisplayMode)i,mode);
+        rows.Children.Add(hint);
+        widget=Check("显示任务栏小组件",v=>{s.Widget=v;if(!v)s.Tray=true;});
+        tray=Check("显示系统托盘图标",v=>{s.Tray=v;if(!v)s.Widget=true;});
+        Select("非嵌套样式最多显示设备数",Enumerable.Range(1,8).ToArray(),s.Maximum-1,i=>s.Maximum=i+1);
+        var offset=Theme.Label($"通知区域间距  {s.Offset} px");
+        rows.Children.Add(offset);
+        var slider=new Slider{Minimum=-100,Maximum=200,Value=s.Offset,TickFrequency=1,IsSnapToTickEnabled=true,Margin=new Thickness(4,5,4,10)};
+        rows.Children.Add(slider);
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(350)};
+        void Flush(){if(timer.IsEnabled){timer.Stop();SettingsStore.Save(s);}}
+        timer.Tick+=(_,_)=>Flush();
+        Closed+=(_,_)=>Flush();
+        slider.ValueChanged+=(_,_)=>
         {
-            var check=new CheckBox{Content=name,IsChecked=value};rows.Children.Add(check);
-            check.Click+=(_,_)=>{set(check.IsChecked==true);app.Apply();
-                foreach(var item in rows.Children) if(item is CheckBox other){if(Equals(other.Content,"显示任务栏小组件"))other.IsChecked=s.Widget;if(Equals(other.Content,"显示系统托盘图标"))other.IsChecked=s.Tray;if(Equals(other.Content,"开机自启"))other.IsChecked=SettingsStore.Startup;}};
+            s.Offset=(int)slider.Value;
+            offset.Text=$"通知区域间距  {s.Offset} px";
+            app.PreviewOffset();
+            timer.Stop();
+            timer.Start();
+        };
+        int[] intervals=[15,30,60,120], thresholds=[15,20,25];
+        Select("轮询间隔（秒）",intervals,Array.IndexOf(intervals,s.Interval),i=>s.Interval=intervals[i]);
+        Select("低电量阈值（%）",thresholds,Array.IndexOf(thresholds,s.Threshold),i=>s.Threshold=thresholds[i]);
+        alerts=Check("低电量提醒",v=>s.Alerts=v);
+        unknown=Check("显示协议待适配的接收器",v=>s.Unknown=v);
+        startup=Check("开机自启",v=>SettingsStore.Startup=v);
+
+        CheckBox Check(string name,Action<bool> set)
+        {
+            var check=new CheckBox{Content=name};
+            check.Click+=(_,_)=>{set(check.IsChecked==true);app.Apply();};
+            rows.Children.Add(check);
+            return check;
         }
-        void Select<T>(string name,T[] values,T selected,Action<T> set)
+
+        void Select<T>(string name,T[] values,int selected,Action<int> set,ComboBox? existing=null)
         {
             var line=new DockPanel{Margin=new Thickness(4,7,4,7)};
-            var box=new ComboBox{ItemsSource=values,SelectedItem=selected,MinWidth=120};
-            box.SelectionChanged+=(_,_)=>{if(box.SelectedItem is T v){set(v);app.Apply();}};
-            DockPanel.SetDock(box,Dock.Right);line.Children.Add(box);line.Children.Add(Theme.Label(name));rows.Children.Add(line);
+            var box=existing??new ComboBox();
+            box.ItemsSource=values;
+            box.SelectedIndex=selected;
+            box.MinWidth=140;
+            box.SelectionChanged+=(_,_)=>
+            {
+                if(box.SelectedIndex<0 || (box==mode && box.SelectedIndex==(int)s.Mode))return;
+                set(box.SelectedIndex);
+                app.Apply();
+            };
+            Theme.DockChild(line,box,Dock.Right);
+            line.Children.Add(Theme.Label(name));
+            rows.Children.Add(line);
         }
+    }
+
+    internal void ShowPage(bool devices)
+    {
+        page.Child=devices?manager:rows;
+        page.Margin=new Thickness(0,16,0,0);
+        manage.Background=devices?Theme.Brush("#246257"):Theme.Surface;
+        general.Background=devices?Theme.Surface:Theme.Brush("#246257");
+    }
+
+    internal void Render(DeviceBatteryInfo[] all)
+    {
+        var s=app.Options;
+        mode.SelectedIndex=(int)s.Mode;
+        widget.IsChecked=s.Widget;
+        tray.IsChecked=s.Tray;
+        unknown.IsChecked=s.Unknown;
+        alerts.IsChecked=s.Alerts;
+        startup.IsChecked=SettingsStore.Startup;
+        var visible=s.Visible(all);
+        hint.Child=Theme.Hint(s,visible.Length);
+        manager.Children.Clear();
+        var header=new DockPanel();
+        Theme.DockChild(header,Theme.Chip($"显示 {visible.Length} / {all.Length}",Theme.Battery(100),"#214039"),Dock.Right);
+        header.Children.Add(Theme.Heading("设备显示管理",20));
+        manager.Children.Add(header);
+        var description=Theme.Label("选择要在任务栏、托盘和详情中显示的设备。更改自动保存。",12,Theme.Muted);
+        description.TextWrapping=TextWrapping.Wrap;
+        description.Margin=new Thickness(0,6,0,10);
+        manager.Children.Add(description);
+        if(all.Length==0)manager.Children.Add(Theme.Card(Theme.Label("尚未发现设备",13,Theme.Muted)));
+        foreach(var d in all)
+        {
+            var line=new DockPanel();
+            bool show=visible.Contains(d);
+            var toggle=new CheckBox{Content="显示",IsChecked=show};
+            toggle.Click+=(_,_)=>
+            {
+                if(toggle.IsChecked==true)
+                {
+                    s.HiddenDevices.Remove(d.Id);
+                    if(!s.Unknown && d.Protocol=="2.4G 接收器")
+                    {
+                        // Restoring one receiver must not unhide unrelated receivers.
+                        foreach(var other in all.Where(x=>x.Protocol=="2.4G 接收器" && x.Id!=d.Id))
+                            s.HiddenDevices.Add(other.Id);
+                        s.Unknown=true;
+                    }
+                }
+                else s.HiddenDevices.Add(d.Id);
+                app.Apply();
+            };
+            Theme.DockChild(line,toggle,Dock.Right);
+            var level=Theme.Heading(Theme.Percent(d),16,Theme.Battery(d.BatteryPercent));
+            level.Margin=new Thickness(8,0,18,0);
+            Theme.DockChild(line,level,Dock.Right);
+            Theme.DockChild(line,new BatteryRingControl(d,34){Margin=new Thickness(0,0,12,0),VerticalAlignment=VerticalAlignment.Center},Dock.Left);
+            var info=new StackPanel();
+            var name=Theme.Heading(d.Name,14);
+            name.TextWrapping=TextWrapping.Wrap;
+            info.Children.Add(name);
+            var subtitle=Theme.Label(d.Connection+"   ·   "+(show?d.State:"已隐藏"),12,Theme.Muted);
+            subtitle.Margin=new Thickness(0,3,0,0);
+            info.Children.Add(subtitle);
+            line.Children.Add(info);
+            var card=Theme.Card(line);
+            if(!show)card.Background=Theme.Brush("#1F222B");
+            manager.Children.Add(card);
+        }
+        manager.Children.Add(Theme.Hint(s,visible.Length));
     }
 }

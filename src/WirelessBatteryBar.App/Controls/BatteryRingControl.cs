@@ -8,33 +8,21 @@ internal sealed class BatteryRingControl : FrameworkElement
 {
     readonly DeviceBatteryInfo device;
     readonly bool bars;
-    public BatteryRingControl(DeviceBatteryInfo device,double size,bool bars=false)
-    {this.device=device;this.bars=bars;Width=Height=size;ToolTip=device.Name+"  "+Theme.Percent(device);}
+    readonly Brush? accent;
+    public BatteryRingControl(DeviceBatteryInfo device,double size,bool bars=false,Brush? accent=null)
+    {this.accent=accent;this.device=device;this.bars=bars;Width=Height=size;ToolTip=device.Name+"  "+Theme.Percent(device);}
     protected override void OnRender(DrawingContext dc)
     {
         double s=ActualWidth/24;
         dc.PushTransform(new ScaleTransform(s,s));
-        var color=Theme.Battery(device.BatteryPercent);
-        var track=new Pen(Theme.Line,2.4);
+        var color=accent??Theme.Battery(device.BatteryPercent);
         double fraction=(device.BatteryPercent??0)/100d;
         if(bars)
         {
             dc.DrawRoundedRectangle(Theme.Line,null,new Rect(17,2,5,20),2,2);
             dc.DrawRoundedRectangle(color,null,new Rect(17,22-20*fraction,5,20*fraction),2,2);
         }
-        else
-        {
-            dc.DrawEllipse(null,track,new Point(12,12),10,10);
-            var pen=new Pen(color,2.4){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
-            if(fraction>=1) dc.DrawEllipse(null,pen,new Point(12,12),10,10);
-            else if(fraction>0)
-            {
-                var geometry=new StreamGeometry();
-                double angle=(fraction*2-0.5)*Math.PI;
-                using(var ctx=geometry.Open()){ctx.BeginFigure(new Point(12,2),false,false);ctx.ArcTo(new Point(12+10*Math.Cos(angle),12+10*Math.Sin(angle)),new Size(10,10),0,fraction>.5,SweepDirection.Clockwise,true,false);}
-                dc.DrawGeometry(null,pen,geometry);
-            }
-        }
+        else NestedRingsControl.DrawArc(dc,new Point(12,12),10,accent==null?2.4:2,device.BatteryPercent,color,accent!=null);
         dc.PushTransform(new TranslateTransform(bars?0:5,5));
         dc.PushTransform(new ScaleTransform(.58,.58));
         if(TryFindResource(device.Category.ToString()) is Geometry glyph)
