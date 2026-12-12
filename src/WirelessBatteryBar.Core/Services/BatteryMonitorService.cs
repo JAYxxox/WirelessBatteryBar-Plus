@@ -1,0 +1,149 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+namespace WirelessBatteryBar.Core;
+
+public sealed class BatteryMonitorService
+{
+    readonly object sync = new();
+    readonly ConcurrentDictionary<string,byte> activeProviders = new();
+    readonly TimeSpan roundLimit;
+    readonly Func<Endpoint[]> enumerate;
+    Task<Snapshot>? round;
+    public BatteryMonitorService() : this(Native.Enumerate,TimeSpan.FromSeconds(8)) { }
+    internal BatteryMonitorService(Func<Endpoint[]> enumerate,TimeSpan roundLimit)
+    { this.enumerate=enumerate; this.roundLimit=roundLimit; }
+    public Snapshot Current { get; private set; }=new([],[]);
+    public Task<Snapshot> ScanAsync()
+    {
+        lock(sync)
+        {
+            if(round==null || round.IsCompleted) round=Scan();
+            return round;
+        }
+    }
+    public static DeviceBatteryInfo[] Merge(IEnumerable<DeviceBatteryInfo> devices)
+    {
+        var unique=devices.GroupBy(d=>d.Id,StringComparer.OrdinalIgnoreCase)
+            .Select(g=>g.OrderByDescending(d=>d.BatteryPercent.HasValue).ThenByDescending(d=>d.Protocol.StartsWith("BLE")).First()).ToList();
+        // A PnP child may only have a container GUID, while GATT supplies an address.
+        foreach(var group in unique.Where(d=>d.Connection=="蓝牙").GroupBy(d=>BluetoothBatteryProvider.Clean(d.Name),StringComparer.OrdinalIgnoreCase).ToArray())
+        {
+            var pnp=group.Where(d=>d.Protocol=="Windows PnP" && d.Id.StartsWith("bt:") && Guid.TryParse(d.Id[3..],out _)).ToArray();
+            if(pnp.Length==1 && group.Count(d=>d.Protocol.StartsWith("BLE"))==1) unique.Remove(pnp[0]);
+        }
+        return unique.OrderBy(d=>d.BatteryPercent==null).ThenBy(d=>d.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+    async Task<Snapshot> Scan()
+    {
+        var devices=new ConcurrentBag<DeviceBatteryInfo>();
+        var diagnostics=new ConcurrentBag<Diagnostic>();
+        using var deadline = new CancellationTokenSource(roundLimit);
+        var token=deadline.Token;
+        Task Worker(string key,Func<Task> work)
+        {
+            if(token.IsCancellationRequested) return Task.CompletedTask;
+            if(!activeProviders.TryAdd(key,0))
+            {
+                diagnostics.Add(new(key,"","",0,0,0,key,"上次查询尚未完成",null));
+                return Task.CompletedTask;
+            }
+            return Task.Run(async () =>
+            {
+                try { if(!token.IsCancellationRequested) await work(); }
+                catch(Exception ex){ diagnostics.Add(new(key,"","",0,0,0,key,ex.Message,null)); }
+                finally { activeProviders.TryRemove(key,out _); }
+            });
+        }
+        async Task Other(string provider,Func<Task<List<DeviceBatteryInfo>>> read)
+        {
+            try
+            {
+                foreach(var d in await read())
+                {
+                    devices.Add(d);
+                    diagnostics.Add(new(d.Name,d.Hardware,"",0,0,0,d.Protocol,d.BatteryPercent+"%",null));
+                }
+            }
+            catch(Exception ex){ diagnostics.Add(new(provider,"","",0,0,0,provider,ex.Message,null)); }
+        }
+        var other=Task.WhenAll(Worker("PnP",()=>Other("Bluetooth PnP",()=>Task.FromResult(BluetoothBatteryProvider.Pnp()))),
+            Worker("GATT",()=>Other("BLE GATT",BluetoothBatteryProvider.Gatt)),Worker("XInput",()=>Other("XInput",()=>Task.FromResult(GamepadBatteryProvider.XInput()))));
+        async Task ScanHid()
+        {
+            Endpoint[] endpoints=[];
+            HidRule[] rules=[];
+            await Worker("HID enumeration",() =>
+            {
+                endpoints=enumerate();
+                try {rules=HidRule.Load();} catch(Exception ex){ diagnostics.Add(new("protocols.json","","",0,0,0,"自定义 HID",ex.Message,null)); }
+                return Task.CompletedTask;
+            }).ConfigureAwait(false);
+            await Task.WhenAll(endpoints.GroupBy(e=>e.Group).Select(group=>Worker(group.Key,()=>
+            {
+                var found=new List<DeviceBatteryInfo>();
+                bool supported=false, hasLongReading=false;
+                foreach(var e in group.OrderByDescending(e=>e.Page==12 || e.Output==20))
+                {
+                    if(token.IsCancellationRequested) break;
+                    string provider="HID",status="已枚举";
+                    try
+                    {
+                        DeviceBatteryInfo? d=null;
+                        if(e.Hardware=="0B05:1939") {status="已排除 AURA";continue;}
+                        var rule=rules.FirstOrDefault(r=>r!=null && r.Matches(e));
+                        if(rule!=null){provider="自定义 HID";d=rule.Read(e);}
+                        if(d==null && e.Vid==0x046d && e.Page==0xff00 && (e.Usage,e.Input,e.Output) is (2,20,20) or (1,7,7))
+                        {
+                            provider="HID++";supported=true;
+                            if(e.Output==7 && hasLongReading){status="已从长端点读取";continue;}
+                            var slotReadings=LogitechHidppProvider.Read(e);
+                            hasLongReading |= e.Output==20 && slotReadings.Count>0;
+                            found.AddRange(slotReadings.Where(slot=>found.All(existing=>existing.Id!=slot.Id)));
+                            status=found.Count==0?"接收器已连接，子设备未返回电量":string.Join(", ",found.Select(x=>x.Name+" "+x.BatteryPercent+"%"));
+                        }
+                        else if(d==null && e.Hardware=="35D8:0133" && (e.Page,e.Usage) is (12,1) or (0xff02,2) && e.Input is 64 or 65 && e.Output is 64 or 65)
+                        {
+                            provider="MOONDROP";supported=true;
+                            if(found.Count==0) d=MoondropHeadsetProvider.Read(e);
+                        }
+                        else if(d==null && VendorHidProviders.Match(e) is string vendor)
+                        {provider=vendor;d=VendorHidProviders.Read(e,vendor);}
+                        else if(d==null && e.Page==1 && e.Usage==5 && ((e.Vid==0x054c && e.Pid is 0x0ce6 or 0x0df2 or 0x05c4 or 0x09cc) || (e.Vid,e.Pid)==(0x057e,0x2009)))
+                        {
+                            provider="Gamepad HID";
+                            using var io=new HidSession(e,false);
+                            d=GamepadBatteryProvider.Parse(e,io.Exchange(null,r=>GamepadBatteryProvider.Parse(e,r)!=null));
+                        }
+                        else if(d==null) d=StandardHidBatteryProvider.Read(e);
+                        if(d!=null){found.Add(d);provider=d.Protocol;status=d.BatteryPercent+"%";}
+                    }
+                    catch(Exception ex){status=ex is OperationCanceledException?"查询超时":ex.Message;}
+                    finally {diagnostics.Add(new(e.Product,e.Hardware,$"{e.Page:X4}:{e.Usage:X4}",e.Input,e.Output,e.Feature,provider,status,e));}
+                }
+                // The receiver itself remains present even when every wireless child is asleep.
+                if(found.Count==0 && group.FirstOrDefault(e=>e.Hardware=="046D:C543" && e.Page==0xff00 && e.Usage==2) is {} lightspeed)
+                    found.Add(lightspeed.Device("HID++ 接收器",null,DeviceCategory.Generic,"子设备未返回电量") with {Name="Logitech LIGHTSPEED 接收器"});
+                if(found.Count==0 && !supported && Generic(group.ToArray()) is {} generic) found.Add(generic);
+                foreach(var d in found) devices.Add(d);
+                return Task.CompletedTask;
+            })));
+        }
+        try { await Task.WhenAll(ScanHid(),other).WaitAsync(token).ConfigureAwait(false); }
+        catch(OperationCanceledException) when(token.IsCancellationRequested)
+        { diagnostics.Add(new("扫描","","",0,0,0,"轮询","本轮超时，已返回完成的读数",null)); }
+        return Current=new(Merge(devices),diagnostics.OrderBy(d=>d.Hardware).ThenBy(d=>d.Usage).ToArray());
+    }
+    public static DeviceBatteryInfo? Generic(Endpoint[] group)
+    {
+        var endpoint=group.FirstOrDefault(e=>e.Hardware!="0B05:1939" && (e.Hardware=="3554:FA09" || VendorHidProviders.Match(e)!=null ||
+            Regex.IsMatch(e.Product,@"2[.]4\s*g|wireless receiver|dongle|无线接收器",RegexOptions.IgnoreCase)));
+        if(endpoint==null) return null;
+        var category=BluetoothBatteryProvider.Category(endpoint.Product);
+        if(category==DeviceCategory.Generic)
+        {
+            category=group.Select(e=>(e.Page,e.Usage) switch {(1,6)=>DeviceCategory.Keyboard,(1,2)=>DeviceCategory.Mouse,(1,5)=>DeviceCategory.Gamepad,(11,_)=>DeviceCategory.Headset,_=>DeviceCategory.Generic})
+                .FirstOrDefault(c=>c!=DeviceCategory.Generic);
+        }
+        return endpoint.Device("2.4G 接收器",null,category,"已连接（2.4G 协议待适配）") with {Name=string.IsNullOrWhiteSpace(endpoint.Product)?endpoint.Hardware:endpoint.Product};
+    }
+}

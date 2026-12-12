@@ -1,0 +1,11 @@
+<Project>
+  <!-- Run xUnit directly on Windows hosts that restrict parent-process handles and named pipes. -->
+  <Target Name="VSTest">
+    <CallTarget Targets="Build" Condition="'$(VSTestNoBuild)' != 'true'"/>
+    <PropertyGroup>
+      <TestHost>$(DOTNET_HOST_PATH)</TestHost>
+      <TestHost Condition="'$(TestHost)' == ''">dotnet</TestHost>
+    </PropertyGroup>
+    <Exec Command="&quot;$(TestHost)&quot; &quot;$(TargetPath)&quot;" EnvironmentVariables="TESTINGPLATFORM_TELEMETRY_OPTOUT=1"/>
+  </Target>
+</Project>

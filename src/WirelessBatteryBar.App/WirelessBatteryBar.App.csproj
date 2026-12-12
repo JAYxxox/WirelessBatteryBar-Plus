@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0-windows10.0.19041.0</TargetFramework><Nullable>enable</Nullable><ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF owns startup; the WinForms companion is used only for NotifyIcon. -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><OutputType>WinExe</OutputType></PropertyGroup><ItemGroup><ProjectReference Include="../WirelessBatteryBar.Core/WirelessBatteryBar.Core.csproj"/></ItemGroup></Project>
