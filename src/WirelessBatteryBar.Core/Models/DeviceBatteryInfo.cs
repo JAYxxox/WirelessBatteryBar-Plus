@@ -2,7 +2,6 @@ namespace WirelessBatteryBar.Core;
 
 public enum DeviceCategory { Generic, Mouse, Keyboard, Headset, Earbuds, Gamepad }
 public enum DisplayMode { Rings, RingPercent, Bars, NestedRings }
-public enum FrontendStyle { Classic, Aurora }
 public record DeviceBatteryInfo(string Id, string Name, DeviceCategory Category, string Connection,
     string Protocol, int? BatteryPercent, string Hardware = "", string State = "已连接",
     bool IsApproximate = false, int? Millivolts = null)

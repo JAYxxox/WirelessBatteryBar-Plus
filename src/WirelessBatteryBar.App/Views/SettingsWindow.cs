@@ -37,7 +37,6 @@ internal sealed class SettingsWindow : Window
         body.Children.Add(page);
         Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         rows.Children.Add(Theme.Heading("外观与提醒",20));
-        Select("界面方案",new[]{"经典极简深色","星环仪表盘"},(int)s.UiTheme,i=>s.UiTheme=(FrontendStyle)i);
         Select("任务栏样式",Enum.GetValues<DisplayMode>().Select(Theme.ModeName).ToArray(),(int)s.Mode,i=>s.Mode=(DisplayMode)i,mode);
         rows.Children.Add(hint);
         widget=Check("显示任务栏小组件",v=>{s.Widget=v;if(!v)s.Tray=true;});

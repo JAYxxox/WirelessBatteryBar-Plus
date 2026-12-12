@@ -24,24 +24,17 @@ internal static class PreviewRenderer
     {
         Directory.CreateDirectory(directory);
         var app=new App(new AppSettings{Mode=DisplayMode.NestedRings});
-        var comparison=Theme.Row();
-        foreach(var style in Enum.GetValues<FrontendStyle>())
-        {
-            app.Options.UiTheme=style;
-            bool classic=style==FrontendStyle.Classic;
-            var flyout=new DeviceFlyoutWindow(app,preview:true);
-            flyout.Render(Samples,false,0);
-            var canvas=Sheet(classic?"方案 A":"方案 B",classic?"经典极简深色":"星环仪表盘");
-            var content=Detach(flyout);
-            content.VerticalAlignment=VerticalAlignment.Center;
-            canvas.Children.Add(new Grid{Height=650,Children={content}});
-            canvas.Children.Add(Taskbar(style,DisplayMode.NestedRings));
-            canvas.Children.Add(Taskbar(style,DisplayMode.Rings));
-            var sheet=Render(canvas);
-            Encode(sheet,Path.Combine(directory,classic?"schemeA_overview.png":"schemeB_overview.png"));
-            comparison.Children.Add(sheet);
-        }
-        Encode(comparison,Path.Combine(directory,"schemes_side_by_side.png"));
+        var flyout=new DeviceFlyoutWindow(app,preview:true);
+        flyout.Render(Samples,false,0);
+        var canvas=Sheet("详情","经典极简深色");
+        var content=Detach(flyout);
+        content.HorizontalAlignment=HorizontalAlignment.Center;
+        content.Margin=new Thickness(0,24,0,18);
+        canvas.Children.Add(content);
+        canvas.Children.Add(Taskbar(DisplayMode.NestedRings));
+        canvas.Children.Add(Taskbar(DisplayMode.Rings));
+        Encode(Render(canvas),Path.Combine(directory,"overview.png"));
+
         app.Options.HiddenDevices.Add("buds");
         var settings=new SettingsWindow(app);
         settings.ShowPage(true);
@@ -72,12 +65,12 @@ internal static class PreviewRenderer
         return sheet;
     }
 
-    static Border Taskbar(FrontendStyle style,DisplayMode mode)
+    static Border Taskbar(DisplayMode mode)
     {
         var panel=new DockPanel();
         var right=Theme.Row();
         right.VerticalAlignment=VerticalAlignment.Center;
-        right.Children.Add(TaskbarWidgetWindow.BuildWidget(Samples,new AppSettings{UiTheme=style,Mode=mode}));
+        right.Children.Add(TaskbarWidgetWindow.BuildWidget(Samples,new AppSettings{Mode=mode}));
         var icons=Theme.Label("\uE70E     \uE839     \uE767",15);
         icons.FontFamily=new FontFamily("Segoe MDL2 Assets");
         icons.Margin=new Thickness(14,0,12,0);

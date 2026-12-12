@@ -6,7 +6,6 @@ namespace WirelessBatteryBar.Core;
 public sealed class AppSettings
 {
     public DisplayMode Mode { get; set; }
-    public FrontendStyle UiTheme { get; set; }
     HashSet<string> hidden = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> HiddenDevices
     {

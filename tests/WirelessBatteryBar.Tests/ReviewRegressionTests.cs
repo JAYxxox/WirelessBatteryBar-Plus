@@ -205,6 +205,25 @@ public class ReviewRegressionTests
         Assert.Empty(new ReceiverCache(path,fallback).Apply([Endpoint],[]));
     }
 
+    [Fact]
+    public void TimestampOnlyChangesRefreshMemoryWithoutRewritingTheCache()
+    {
+        using var dir=new TemporaryFolder();
+        var path=Path.Combine(dir.Path,"cache.json");
+        var cache=new ReceiverCache(path);
+        var first=Endpoint.Device("HID++",51,DeviceCategory.Mouse);
+        cache.Apply([Endpoint],[first]);
+        var original=File.ReadAllText(path);
+        var latest=first with {Updated=first.Updated.AddMinutes(5)};
+        cache.Apply([Endpoint],[latest]);
+        Assert.Equal(original,File.ReadAllText(path));
+        var sleeping=Assert.Single(cache.Apply([Endpoint],[]));
+        Assert.Equal(latest.Updated,sleeping.Updated);
+        Assert.Equal(DeviceBatteryInfo.Sleeping,sleeping.State);
+        cache.Apply([Endpoint],[latest with {BatteryPercent=50}]);
+        Assert.Equal(50,Assert.Single(new ReceiverCache(path).Apply([Endpoint],[])).BatteryPercent);
+    }
+
     sealed class TemporaryFolder : IDisposable
     {
         public string Path {get;}=Directory.CreateTempSubdirectory("WBB test ").FullName;

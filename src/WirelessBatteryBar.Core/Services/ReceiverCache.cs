@@ -49,9 +49,12 @@ internal sealed class ReceiverCache(string path, string? fallback = null)
                 next.Add(old);
             }
         }
-        if (!last.SequenceEqual(next))
+        // Keep the last successful sample time in memory even when the payload is unchanged.
+        bool changed = last.Length != next.Count ||
+            last.Where((prior,i) => prior != (next[i] with { Updated = prior.Updated })).Any();
+        last = next.ToArray();
+        if (changed)
         {
-            last = next.ToArray();
             Warning = null;
             try { Save(path, last); }
             catch (Exception e) when (StorageError(e))

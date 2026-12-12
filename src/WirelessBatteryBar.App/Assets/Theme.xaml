@@ -1,4 +1,32 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Style x:Key="ModeSegment" TargetType="RadioButton">
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Foreground" Value="#B9C3CE"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="RadioButton">
+     <Border x:Name="pill" Height="30" CornerRadius="15" Background="Transparent" BorderThickness="1">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+       <Setter TargetName="pill" Property="Background" Value="#303840"/>
+       <Setter Property="Foreground" Value="White"/>
+      </Trigger>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="pill" Property="Background" Value="#254942"/>
+       <Setter TargetName="pill" Property="BorderBrush" Value="#37685F"/>
+       <Setter Property="Foreground" Value="#91F5DA"/>
+       <Setter Property="FontWeight" Value="SemiBold"/>
+      </Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True">
+       <Setter TargetName="pill" Property="BorderBrush" Value="#91F5DA"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
  <Style TargetType="Button">
   <Setter Property="Foreground" Value="#F1F6F5"/><Setter Property="Background" Value="#333A45"/><Setter Property="Cursor" Value="Hand"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">

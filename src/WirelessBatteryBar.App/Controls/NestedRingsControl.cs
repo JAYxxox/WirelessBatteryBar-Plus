@@ -9,12 +9,10 @@ namespace WirelessBatteryBar.App;
 internal sealed class NestedRingsControl : FrameworkElement
 {
     readonly DeviceBatteryInfo[] rings;
-    readonly bool luminous;
 
-    public NestedRingsControl(DeviceBatteryInfo[] devices,double size,bool luminous)
+    public NestedRingsControl(DeviceBatteryInfo[] devices,double size)
     {
         Width=Height=size;
-        this.luminous=luminous;
         rings=devices.Take(AppSettings.RingLimit).ToArray();
         ToolTip="由外向内\n"+string.Join("\n",rings.Select((d,i)=>$"{i+1}   {d.Name}   {Theme.Percent(d)}"));
     }
@@ -23,19 +21,18 @@ internal sealed class NestedRingsControl : FrameworkElement
     {
         double mid=ActualWidth/2;
         dc.DrawEllipse(Brushes.Transparent,null,new Point(mid,mid),mid,mid);
-        bool hero=ActualWidth>60;
-        double step=ActualWidth*(hero ? .092 : .109);
-        double width=step*(hero ? .68 : .74);
+        double step=ActualWidth*.109;
+        double width=step*.74;
         for(int i=0;i<rings.Length;i++)
         {
             var p=rings[i].BatteryPercent;
-            DrawArc(dc,new Point(mid,mid),mid-width*.75-i*step,width,p,Theme.Accent(i,p),luminous);
+            DrawArc(dc,new Point(mid,mid),mid-width*.75-i*step,width,p,Theme.Accent(i,p));
         }
     }
 
-    internal static void DrawArc(DrawingContext dc,Point center,double radius,double width,int? percent,Brush ink,bool glow)
+    internal static void DrawArc(DrawingContext dc,Point center,double radius,double width,int? percent,Brush ink)
     {
-        dc.DrawEllipse(null,new Pen(glow?Theme.Brush("#344157"):Theme.Line,width),center,radius,radius);
+        dc.DrawEllipse(null,new Pen(Theme.Line,width),center,radius,radius);
         if(percent is not >0) return;
         double f=Math.Min(1,percent.Value/100d);
         Geometry shape;
@@ -52,13 +49,7 @@ internal sealed class NestedRingsControl : FrameworkElement
             }
             shape=arc;
         }
-        void Stroke(double w)=>dc.DrawGeometry(null,new Pen(ink,w){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},shape);
-        if(glow)
-        {
-            dc.PushOpacity(.12);
-            Stroke(width*1.65);
-            dc.Pop();
-        }
-        Stroke(width);
+        var pen=new Pen(ink,width){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
+        dc.DrawGeometry(null,pen,shape);
     }
 }

@@ -14,7 +14,6 @@ public class DisplayTests
     {
         var settings=new AppSettings();
         Assert.True(settings.Tray);
-        Assert.Equal(FrontendStyle.Classic,settings.UiTheme);
         Assert.Equal(DisplayMode.Rings,settings.Mode);
         foreach(var expected in new[]{DisplayMode.RingPercent,DisplayMode.Bars,DisplayMode.NestedRings,DisplayMode.Rings})
         {
@@ -22,6 +21,16 @@ public class DisplayTests
             Assert.Equal(expected,settings.Mode);
         }
         Assert.Equal(DisplayMode.Bars,JsonSerializer.Deserialize<AppSettings>("{\"Mode\":2}")!.Mode);
+    }
+
+    [Fact]
+    public void LegacyThemeIsIgnoredWithoutLosingTheSelectedModeOrDevices()
+    {
+        const string json="""{"UiTheme":1,"Mode":3,"HiddenDevices":["mouse"]}""";
+        var settings=JsonSerializer.Deserialize<AppSettings>(json)!;
+        Assert.Equal(DisplayMode.NestedRings,settings.Mode);
+        Assert.Contains("mouse",settings.HiddenDevices);
+        Assert.DoesNotContain("UiTheme",JsonSerializer.Serialize(settings));
     }
 
     [Theory]
@@ -46,13 +55,12 @@ public class DisplayTests
             if(blocked) File.WriteAllText(profile,"blocked");
             var primary=Path.Combine(profile,"settings.json");
             var fallback=Path.Combine(folder.FullName,"settings.json");
-            var settings=new AppSettings{Mode=DisplayMode.NestedRings,UiTheme=FrontendStyle.Aurora};
+            var settings=new AppSettings{Mode=DisplayMode.NestedRings};
             settings.HiddenDevices.Add("GROUP/1");
             SettingsStore.Save(settings,primary,fallback);
             Assert.True(File.Exists(blocked?fallback:primary));
             var restored=SettingsStore.Load(primary,fallback);
             Assert.Equal(DisplayMode.NestedRings,restored.Mode);
-            Assert.Equal(FrontendStyle.Aurora,restored.UiTheme);
             Assert.Empty(restored.Visible([Sample("group/1")]));
             restored.HiddenDevices.Remove("group/1");
             SettingsStore.Save(restored,primary,fallback);
